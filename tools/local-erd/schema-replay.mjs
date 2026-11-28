@@ -322,11 +322,6 @@ function schemaChoice(candidates, selection) {
         );
     }
     if (unique.length === 1) {
-        if (unique[0].problem)
-            throw new SchemaReplayError(
-                'SCHEMA_CONFIGURATION_MISSING',
-                `${unique[0].evidence}: ${unique[0].problem}`
-            );
         return unique[0];
     }
     if (unique.length) {
@@ -353,8 +348,11 @@ const ignoredSchemaPath =
     /(?:^|\/)(?:node_modules|\.git|vendor|dist|build)(?:\/|$)/;
 const incidentalSqlPath =
     /(?:^|\/)(?:tests?|__tests__|fixtures?|examples?|docs?|seeds?|rollbacks?|down)(?:\/|$)/i;
-const sqlWithoutComments = (sql) =>
-    sql.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, '');
+const sqlStructure = (sql) =>
+    sql.replace(
+        /'(?:''|\\.|[^'\\])*'|(\$(?:[A-Za-z_]\w*)?\$)[\s\S]*?\1|\/\*[\s\S]*?\*\/|--[^\n]*/g,
+        ''
+    );
 
 function detectedSchemaSources(input) {
     const names = [...input.keys()].sort();
@@ -479,6 +477,23 @@ function detectedSchemaSources(input) {
             });
         }
     }
+    for (const name of names.filter(
+        (name) => name.endsWith('.hcl') && !incidentalSqlPath.test(name)
+    )) {
+        if ([...configuredRoots].some((root) => name.startsWith(root)))
+            continue;
+        if (!/^\s*(?:schema|table)\s+"/m.test(input.get(name))) continue;
+        candidates.push({
+            id: `hcl:${name}`,
+            kind: 'atlas-hcl',
+            label: 'Atlas HCL 스키마',
+            path: name,
+            files: [name],
+            evidence: 'HCL 스키마 정의 감지',
+            problem:
+                'Atlas HCL 스키마 재현은 아직 지원하지 않습니다. SQL 스키마 입력이 필요합니다.',
+        });
+    }
     const configuredFiles = new Set(
         candidates.flatMap((candidate) => candidate.files)
     );
@@ -494,7 +509,7 @@ function detectedSchemaSources(input) {
             [...configuredRoots].some((root) => name.startsWith(root))
         )
             continue;
-        const sql = sqlWithoutComments(input.get(name));
+        const sql = sqlStructure(input.get(name));
         if (
             !/\b(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|SCHEMA|TYPE|VIEW|INDEX|EXTENSION|FUNCTION|SEQUENCE)|ALTER\s+TABLE)\b/i.test(
                 sql
@@ -551,7 +566,7 @@ function detectedSchemaSources(input) {
             group.kind === 'atlas-schema' &&
             group.files.some((name) =>
                 /\b(?:ALTER\s+TABLE|DROP\s+TABLE|INSERT\s+INTO)\b/i.test(
-                    sqlWithoutComments(input.get(name))
+                    sqlStructure(input.get(name))
                 )
             )
         )

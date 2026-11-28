@@ -203,3 +203,31 @@ test('does not run both directions of an annotated migration or offer only inval
         { code: 'SCHEMA_CONFIGURATION_MISSING' }
     );
 });
+
+test('does not confuse SQL text literals with schema statements or changes', () => {
+    assert.throws(
+        () =>
+            source({
+                'queries/report.sql': "SELECT 'CREATE TABLE fake(id int);';",
+            }),
+        { code: 'SCHEMA_SOURCE_NOT_FOUND' }
+    );
+    const result = source({
+        'schema/users.sql': table,
+        'schema/functions.sql':
+            "CREATE FUNCTION sample() RETURNS text AS $$ BEGIN RETURN 'INSERT INTO users VALUES (1)'; END; $$ LANGUAGE plpgsql;",
+    });
+    assert.equal(result.files.length, 2);
+});
+
+test('recognizes unsupported standalone Atlas HCL instead of claiming no input exists', () => {
+    assert.throws(
+        () =>
+            source({
+                'database/schema.hcl': 'schema "public" {}\ntable "users" {}',
+            }),
+        (error) =>
+            error.code === 'SCHEMA_CONFIGURATION_MISSING' &&
+            error.message.includes('HCL 스키마')
+    );
+});
