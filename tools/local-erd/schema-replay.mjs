@@ -24,6 +24,8 @@ export function isSchemaInputFile(name) {
 }
 
 export const supportedSchemaMethods = [
+    'Atlas 설정의 정적 SQL 참조 (atlas.hcl의 src / schema.src / migration.dir)',
+    'SQL 자동 탐색 (임의 경로의 선언 스키마·순차 마이그레이션)',
     'Atlas 선언 SQL (db/schema/*.sql)',
     'debut 순차 SQL (db/migration/*.sql)',
     '설정된 Flyway SQL (src/main/resources/db/migration/{V,R}*.sql)',
@@ -309,6 +311,16 @@ function schemaChoice(candidates, selection) {
             '선택했던 스키마 입력이 현재 브랜치에 없습니다. 다시 Sync하여 후보를 선택하세요.'
         );
     }
+    if (unique.length && unique.every((candidate) => candidate.problem)) {
+        throw new SchemaReplayError(
+            'SCHEMA_CONFIGURATION_MISSING',
+            unique
+                .map(
+                    (candidate) => `${candidate.evidence}: ${candidate.problem}`
+                )
+                .join(' · ')
+        );
+    }
     if (unique.length === 1) {
         if (unique[0].problem)
             throw new SchemaReplayError(
@@ -387,6 +399,7 @@ function detectedSchemaSources(input) {
             const kind = sourceExpression ? 'atlas-schema' : 'sql-migrations';
             const evidence = `${config} · ${env.labels[0] ?? 'env'}`;
             const files = new Set();
+            const targets = [];
             let problem;
             if (!urls)
                 problem =
@@ -419,6 +432,7 @@ function detectedSchemaSources(input) {
                     } else if (part && part !== '.') normalized.push(part);
                 }
                 const target = normalized.join('/');
+                targets.push(target);
                 const matches = names.filter(
                     (name) => name === target || name.startsWith(target + '/')
                 );
@@ -434,15 +448,24 @@ function detectedSchemaSources(input) {
                 const value = staticStrings(env.attributes.get(attribute))?.[0];
                 if (
                     value &&
-                    /^(?:docker:\/\/)?(?:mysql|mariadb|sqlite|sqlserver|clickhouse):?\//i.test(
+                    !/^(?:postgres(?:ql)?:|docker:\/\/postgres(?:ql)?\/)/i.test(
                         value
                     )
                 )
                     problem = '현재 스키마 Sync는 PostgreSQL만 지원합니다.';
             }
-            const sorted = [...files].sort();
+            const sorted = [...files]
+                .filter(
+                    (name) =>
+                        kind !== 'sql-migrations' || !/\.down\.sql$/i.test(name)
+                )
+                .sort((a, b) =>
+                    kind === 'sql-migrations'
+                        ? a.localeCompare(b, 'en', { numeric: true })
+                        : a.localeCompare(b)
+                );
             candidates.push({
-                id: `atlas:${config}:${kind}:${urls?.join('|') ?? evidence}`,
+                id: `atlas:${kind}:${targets.sort().join('|') || evidence}`,
                 kind,
                 label:
                     kind === 'atlas-schema'
@@ -461,7 +484,10 @@ function detectedSchemaSources(input) {
     );
     const groups = new Map();
     for (const name of names.filter(
-        (name) => name.endsWith('.sql') && !incidentalSqlPath.test(name)
+        (name) =>
+            name.endsWith('.sql') &&
+            !/\.down\.sql$/i.test(name) &&
+            !incidentalSqlPath.test(name)
     )) {
         if (
             configuredFiles.has(name) ||
@@ -500,6 +526,7 @@ function detectedSchemaSources(input) {
                 path: `${prefix}*.sql`,
                 files: [],
                 evidence: 'SQL 경로와 테이블 정의 감지',
+                recursive: Boolean(schemaDirectory || migrationDirectory),
             });
         groups.get(key).files.push(name);
     }
@@ -509,10 +536,13 @@ function detectedSchemaSources(input) {
             (name) =>
                 name.endsWith('.sql') &&
                 !incidentalSqlPath.test(name) &&
+                !/\.down\.sql$/i.test(name) &&
                 !configuredFiles.has(name) &&
                 ![...configuredRoots].some((root) => name.startsWith(root)) &&
                 (group.prefix
-                    ? name.startsWith(group.prefix)
+                    ? name.startsWith(group.prefix) &&
+                      (group.recursive ||
+                          !name.slice(group.prefix.length).includes('/'))
                     : !name.includes('/'))
         );
         if (group.files.some((name) => /(?:^|\/)(?:V[^/]*__|R__)/i.test(name)))
@@ -527,7 +557,22 @@ function detectedSchemaSources(input) {
         )
             group.problem =
                 '선언 스키마와 변경·데이터 SQL이 섞여 있습니다. 입력 구성을 확인하세요.';
+        if (group.kind === 'sql-migrations')
+            group.files.sort((a, b) =>
+                a.localeCompare(b, 'en', { numeric: true })
+            );
         candidates.push(group);
+    }
+    for (const candidate of candidates) {
+        if (
+            candidate.files.some((name) =>
+                /--\s*(?:\+goose\s+Down|\+migrate\s+Down|migrate:down)/i.test(
+                    input.get(name)
+                )
+            )
+        )
+            candidate.problem =
+                'Up/Down 구간이 함께 들어 있는 SQL은 전용 마이그레이션 실행 설정이 필요합니다.';
     }
     return candidates;
 }
@@ -654,10 +699,18 @@ export function selectSchemaSource(input, repositoryUrl = '', selection) {
                     )
                     .sort();
                 if (files.length) {
+                    const inferred = detected.find(
+                        (candidate) =>
+                            candidate.prefix === definition.prefix &&
+                            candidate.kind === definition.kind
+                    );
                     standard.push({
                         ...definition,
                         id: `sql:${definition.kind}:${definition.prefix}`,
-                        files,
+                        files: inferred?.files ?? files,
+                        ...(inferred?.problem
+                            ? { problem: inferred.problem }
+                            : {}),
                         evidence: '기존 표준 SQL 경로',
                     });
                     break;

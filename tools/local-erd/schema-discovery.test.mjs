@@ -155,3 +155,51 @@ test('does not guess a declaration when change SQL is mixed in', () => {
         { code: 'SCHEMA_CONFIGURATION_MISSING' }
     );
 });
+
+test('deduplicates equivalent configured paths and does not merge unrelated nested SQL', () => {
+    assert.equal(
+        source({
+            'atlas.hcl':
+                'env "a" {src="file://schema"} env "b" {src="file://./schema/"}',
+            'schema/users.sql': table,
+        }).files.length,
+        1
+    );
+    const choices = candidates({
+        'database/users.sql': table,
+        'database/admin/tables.sql': table,
+    });
+    assert.equal(choices.length, 2);
+    assert.ok(choices.every((choice) => choice.files === 1));
+});
+
+test('orders numbered migrations naturally and excludes paired down migrations', () => {
+    const result = source({
+        'backend/migrations/1.up.sql': table,
+        'backend/migrations/2.up.sql':
+            'ALTER TABLE users ADD COLUMN name text;',
+        'backend/migrations/10.up.sql':
+            'ALTER TABLE users ADD COLUMN title text;',
+        'backend/migrations/1.down.sql': 'DROP TABLE users;',
+    });
+    assert.deepEqual(result.files, [
+        'backend/migrations/1.up.sql',
+        'backend/migrations/2.up.sql',
+        'backend/migrations/10.up.sql',
+    ]);
+});
+
+test('does not run both directions of an annotated migration or offer only invalid choices', () => {
+    assert.throws(
+        () =>
+            source({
+                'migrations/001.sql': `-- +goose Up\n${table}\n-- +goose Down\nDROP TABLE users;`,
+            }),
+        { code: 'SCHEMA_CONFIGURATION_MISSING' }
+    );
+    assert.throws(
+        () =>
+            source({ 'atlas.hcl': 'env "a" {src=var.a} env "b" {src=var.b}' }),
+        { code: 'SCHEMA_CONFIGURATION_MISSING' }
+    );
+});
