@@ -710,7 +710,8 @@ export function selectSchemaSource(input, repositoryUrl = '', selection) {
                     .filter(
                         (name) =>
                             name.startsWith(definition.prefix) &&
-                            name.endsWith('.sql')
+                            name.endsWith('.sql') &&
+                            !/\.down\.sql$/i.test(name)
                     )
                     .sort();
                 if (files.length) {
@@ -725,7 +726,16 @@ export function selectSchemaSource(input, repositoryUrl = '', selection) {
                         files: inferred?.files ?? files,
                         ...(inferred?.problem
                             ? { problem: inferred.problem }
-                            : {}),
+                            : files.some((name) =>
+                                    /--\s*(?:\+goose\s+Down|\+migrate\s+Down|migrate:down)/i.test(
+                                        input.get(name)
+                                    )
+                                )
+                              ? {
+                                    problem:
+                                        'Up/Down 구간이 함께 들어 있는 SQL은 전용 마이그레이션 실행 설정이 필요합니다.',
+                                }
+                              : {}),
                         evidence: '기존 표준 SQL 경로',
                     });
                     break;
@@ -765,7 +775,7 @@ export function selectSchemaSource(input, repositoryUrl = '', selection) {
         const source = schemaChoice(preferred, selection);
         if (source) return source;
     }
-    for (const definition of definitions) {
+    for (const definition of input instanceof Map ? [] : definitions) {
         const files = names
             .filter(
                 (name) =>

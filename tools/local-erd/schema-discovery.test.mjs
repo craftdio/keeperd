@@ -231,3 +231,21 @@ test('recognizes unsupported standalone Atlas HCL instead of claiming no input e
             error.message.includes('HCL 스키마')
     );
 });
+
+test('applies migration direction guards to the legacy standard path too', () => {
+    assert.throws(
+        () =>
+            source({
+                'db/migration/001.down.sql': 'DROP TABLE IF EXISTS users;',
+            }),
+        { code: 'SCHEMA_SOURCE_NOT_FOUND' }
+    );
+    assert.throws(
+        () =>
+            source({
+                'db/migration/001.sql':
+                    '-- +goose Up\nDROP TABLE IF EXISTS users;\n-- +goose Down\nSELECT 1;',
+            }),
+        { code: 'SCHEMA_CONFIGURATION_MISSING' }
+    );
+});
