@@ -423,14 +423,7 @@ function capture(repo, branch, mode) {
         );
     const files = new Map();
     if (mode === 'commit') {
-        const entries = git(
-            repo.path,
-            'ls-tree',
-            '-rz',
-            sha,
-            '--',
-            ...schemaInputPaths
-        )
+        const entries = git(repo.path, 'ls-tree', '-rz', sha)
             .split('\0')
             .filter(Boolean);
         for (const entry of entries) {
@@ -509,7 +502,15 @@ function capture(repo, branch, mode) {
             schemaSource.files.map((name) => [name, files.get(name)])
         )
     );
-    return { sha, fingerprint, files, schemaSource };
+    return {
+        sha,
+        fingerprint,
+        captureFingerprint: hash(
+            JSON.stringify([...files].sort(([a], [b]) => a.localeCompare(b)))
+        ),
+        files,
+        schemaSource,
+    };
 }
 
 export function captureLocalCommit(repo, revision) {
@@ -527,14 +528,7 @@ export function captureLocalCommit(repo, revision) {
         fail('LOCAL_REF_NOT_FOUND', '비교 기준 커밋을 찾을 수 없습니다.');
     }
     const files = new Map();
-    const entries = git(
-        repo.path,
-        'ls-tree',
-        '-rz',
-        sha,
-        '--',
-        ...schemaInputPaths
-    )
+    const entries = git(repo.path, 'ls-tree', '-rz', sha)
         .split('\0')
         .filter(Boolean);
     for (const entry of entries) {
@@ -557,7 +551,10 @@ export function captureLocalCommit(repo, revision) {
 export function captureLocalSource(repo, branch, mode = 'commit') {
     const first = capture(repo, branch, mode);
     const second = capture(repo, branch, mode);
-    if (first.sha !== second.sha || first.fingerprint !== second.fingerprint)
+    if (
+        first.sha !== second.sha ||
+        first.captureFingerprint !== second.captureFingerprint
+    )
         fail(
             'LOCAL_INPUT_CHANGED',
             '캡처 중 입력이 변경됐습니다. 다시 동기화하세요.'

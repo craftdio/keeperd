@@ -536,3 +536,46 @@ test('local replay publishes isolated commit/worktree snapshots and preserves al
         assert.ok(!result.stderr.includes('FAIL_SUPER_SECRET'));
         assert.equal(readFileSync(target, 'utf8'), before);
     }));
+
+test('discovers nested Atlas inputs in commits and worktree files, including config changes', () =>
+    fixture(({ repo, git, write }) => {
+        git('rm', 'db/migration/001.sql');
+        write(
+            'services/api/atlas.hcl',
+            'env "local" { src = "file://schema" }'
+        );
+        write(
+            'services/api/schema/users.sql',
+            'CREATE TABLE users(id bigint);'
+        );
+        git('add', '.');
+        git('commit', '-m', 'nested Atlas');
+        const before = captureLocalSource(repo, 'main');
+        assert.deepEqual(before.schemaSource.files, [
+            'services/api/schema/users.sql',
+        ]);
+        write(
+            'services/api/schema/roles.sql',
+            'CREATE TABLE roles(id bigint);'
+        );
+        const working = captureLocalSource(repo, 'main', 'worktree');
+        assert.equal(working.schemaSource.files.length, 2);
+        assert.notEqual(working.fingerprint, before.fingerprint);
+        assert.deepEqual(
+            captureLocalCommit(repo, before.sha).schemaSource.files,
+            before.schemaSource.files
+        );
+        write(
+            'services/api/atlas.hcl',
+            'env "local" { src = "file://schema/users.sql" }'
+        );
+        assert.equal(
+            captureLocalSource(repo, 'main', 'worktree').schemaSource.files
+                .length,
+            1
+        );
+        assert.notEqual(
+            captureLocalSource(repo, 'main', 'worktree').fingerprint,
+            working.fingerprint
+        );
+    }));

@@ -36,7 +36,6 @@ import { githubGitEnvironment } from './git-credentials.mjs';
 import {
     flywayDockerArguments,
     isSchemaInputFile,
-    schemaInputPaths,
     SchemaReplayError,
 } from './schema-replay.mjs';
 import {
@@ -219,19 +218,18 @@ async function sync(state) {
           );
     const remoteCapture = (revision) => {
         const files = new Map();
-        for (const directory of schemaInputPaths) {
-            const names = git(
-                'ls-tree',
-                '-r',
-                '--name-only',
-                revision,
-                directory
-            )
-                .trim()
-                .split('\n')
-                .filter(isSchemaInputFile);
-            for (const name of names)
-                files.set(name, git('show', `${revision}:${name}`));
+        const entries = git('ls-tree', '-rz', revision)
+            .split('\0')
+            .filter(Boolean);
+        for (const entry of entries) {
+            const match = /^(\d+) blob ([\da-f]+)\t([\s\S]+)$/.exec(entry);
+            if (!match || !isSchemaInputFile(match[3])) continue;
+            if (!['100644', '100755'].includes(match[1]))
+                throw new SchemaReplayError(
+                    'SCHEMA_UNSAFE_PATH',
+                    '스키마 입력의 symlink는 지원하지 않습니다.'
+                );
+            files.set(match[3], git('show', `${revision}:${match[3]}`));
         }
         return {
             sha: revision,

@@ -1,0 +1,157 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { selectSchemaSource, isSchemaInputFile } from './schema-replay.mjs';
+
+const table = 'CREATE TABLE users (id bigint PRIMARY KEY);';
+const source = (files, choice) =>
+    selectSchemaSource(new Map(Object.entries(files)), '', choice);
+const candidates = (files) => {
+    try {
+        source(files);
+        assert.fail('Expected a schema choice');
+    } catch (error) {
+        assert.equal(error.code, 'SCHEMA_SELECTION_REQUIRED');
+        return error.candidates;
+    }
+};
+
+test('finds SQL at arbitrary depths and ignores incidental SQL and dependencies', () => {
+    assert.equal(
+        source({ 'backend/database/schema.sql': table }).path,
+        'backend/database/*.sql'
+    );
+    assert.deepEqual(
+        source({ 'schema/users.sql': table, 'tests/fixtures/wrong.sql': table })
+            .files,
+        ['schema/users.sql']
+    );
+    assert.equal(isSchemaInputFile('api/atlas.hcl'), true);
+    assert.equal(isSchemaInputFile('node_modules/foo/schema.sql'), false);
+    assert.equal(isSchemaInputFile('api/.git/evil.sql'), false);
+    assert.throws(
+        () => source({ 'queries/report.sql': 'SELECT * FROM users;' }),
+        { code: 'SCHEMA_SOURCE_NOT_FOUND' }
+    );
+});
+
+test('reads Atlas schema blocks, static src lists and relative paths without running expressions', () => {
+    const files = {
+        'backend/atlas.hcl': `# src = "file://wrong"
+        env "local" {
+            url = getenv("DATABASE_URL")
+            schema { src = ["file://schema/users.sql", "file://schema/roles.sql"] }
+            migration { dir = "file://migrations" }
+        }`,
+        'backend/schema/users.sql': table,
+        'backend/schema/roles.sql': 'CREATE TABLE roles(id bigint);',
+        'backend/migrations/01.sql': 'DO NOT REPLAY MIGRATIONS',
+    };
+    const result = source(files);
+    assert.deepEqual(result.files, [
+        'backend/schema/roles.sql',
+        'backend/schema/users.sql',
+    ]);
+    assert.match(result.evidence, /backend\/atlas.hcl · local/);
+    assert.equal(
+        source({
+            'backend/atlas.hcl':
+                'env "dev" { src = "file://../shared/schema.sql" }',
+            'shared/schema.sql': table,
+        }).files[0],
+        'shared/schema.sql'
+    );
+});
+
+test('deduplicates environments, prefers a declaration over its sibling migrations', () => {
+    assert.equal(
+        source({
+            'atlas.hcl':
+                'env "dev" {src="file://schema"} env "prod" {src="file://schema"}',
+            'schema/users.sql': table,
+        }).kind,
+        'atlas-schema'
+    );
+    assert.equal(
+        source({
+            'api/schema/users.sql': table,
+            'api/migrations/01.sql': table,
+        }).kind,
+        'atlas-schema'
+    );
+    assert.equal(
+        source({
+            'api/migrations/001.sql': table,
+            'api/migrations/002.sql': 'ALTER TABLE users ADD COLUMN name text;',
+        }).kind,
+        'sql-migrations'
+    );
+});
+
+test('asks for distinct services and validates choices against the current inputs', () => {
+    const files = {
+        'api/schema/users.sql': table,
+        'admin/schema/users.sql': table,
+    };
+    const choices = candidates(files);
+    assert.equal(choices.length, 2);
+    const api = choices.find((choice) => choice.path.startsWith('api/'));
+    assert.deepEqual(source(files, api.id).files, ['api/schema/users.sql']);
+    assert.equal(
+        source({ ...files, 'api/schema/roles.sql': table }, api.id).files
+            .length,
+        2
+    );
+    assert.throws(() => source({ 'admin/schema/users.sql': table }, api.id), {
+        code: 'SCHEMA_SELECTION_STALE',
+    });
+    assert.throws(() => source(files, '../../outside.sql'), {
+        code: 'SCHEMA_SELECTION_STALE',
+    });
+});
+
+test('asks for distinct Atlas inputs, with no SQL contents exposed in the candidates', () => {
+    const choices = candidates({
+        'atlas.hcl':
+            'env "a" {src="file://a.sql"} env "b" {src="file://b.sql"}',
+        'a.sql': table,
+        'b.sql': table,
+    });
+    assert.equal(choices.length, 2);
+    assert.equal(choices[0].files, 1);
+    assert.ok(!JSON.stringify(choices).includes('CREATE TABLE'));
+});
+
+test('does not silently fall back from dynamic, invalid or unsupported Atlas inputs', () => {
+    for (const config of [
+        'env "dev" { src = var.schema }',
+        'env "dev" { src = data.external_schema.app.url }',
+        'env "dev" { src = "file://${var.path}" }',
+        'env "dev" { src = "file://../../outside.sql" }',
+        'env "dev" { src = "file:///etc/schema.sql" }',
+        'env "dev" { src = "file://missing.sql" }',
+        'env "dev" { src = "file://schema.hcl" }',
+        'env "dev" { src = "file://db/schema" dev = "docker://mysql/8/dev" }',
+    ])
+        assert.throws(
+            () =>
+                source({
+                    'atlas.hcl': config,
+                    'db/schema/users.sql': table,
+                    'schema.hcl': 'schema "public" {}',
+                }),
+            { code: 'SCHEMA_CONFIGURATION_MISSING' },
+            config
+        );
+});
+
+test('does not guess a declaration when change SQL is mixed in', () => {
+    assert.throws(
+        () =>
+            source({
+                'database/users.sql': table,
+                'database/change.sql':
+                    'ALTER TABLE users ADD COLUMN name text;',
+            }),
+        { code: 'SCHEMA_CONFIGURATION_MISSING' }
+    );
+});
