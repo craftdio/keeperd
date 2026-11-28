@@ -54,7 +54,7 @@ keeperd init --local=/absolute/path/to/backend --branch=main
 keeperd start
 ```
 
-Standard SQL input uses `db/schema/*.sql`, or replays `db/migration/*.sql` when no schema files are present, on PostgreSQL 17. Some configured repositories use dedicated Flyway, Alembic, or Airflow runners. See the [usage guide](README.md) for supported inputs.
+Schema inputs are automatically detected from static Atlas configuration and SQL files at any repository depth, on PostgreSQL 17. Clear inputs run automatically; different service/environment inputs prompt for a choice. Some configured repositories use dedicated Flyway, Alembic, or Airflow runners. See the [usage guide](README.md) for supported inputs.
 
 ## Everyday use
 
