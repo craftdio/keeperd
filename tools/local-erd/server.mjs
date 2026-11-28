@@ -172,7 +172,14 @@ async function ownsServerLock(listeningPort) {
 const githubCache = createMemoryCache();
 const primaryRepository = (config) =>
     config.repositoryUrl ? canonicalRepository(config.repositoryUrl) : null;
-function startSync(branch, repositoryUrl, primaryUrl, local, mode = 'commit') {
+function startSync(
+    branch,
+    repositoryUrl,
+    primaryUrl,
+    local,
+    mode = 'commit',
+    schemaSelection
+) {
     if (job.status === 'running') return;
     job = {
         id: Date.now(),
@@ -192,6 +199,7 @@ function startSync(branch, repositoryUrl, primaryUrl, local, mode = 'commit') {
             path.join(root, 'sync.mjs'),
             `--branch=${branch}`,
             `--repository=${repositoryUrl}`,
+            ...(schemaSelection ? [`--schema-source=${schemaSelection}`] : []),
             ...(local
                 ? [
                       `--local=${local.id}`,
@@ -231,7 +239,7 @@ function startSync(branch, repositoryUrl, primaryUrl, local, mode = 'commit') {
         }
     });
     child.stderr.on('data', (chunk) => {
-        errors = (errors + chunk.toString()).slice(-3000);
+        errors = (errors + chunk.toString()).slice(-1024 * 1024);
     });
     child.on('error', (error) => {
         Object.assign(job, {
@@ -255,7 +263,13 @@ function startSync(branch, repositoryUrl, primaryUrl, local, mode = 'commit') {
                 /* No raw subprocess output is exposed. */
             }
             Object.assign(job, {
-                status: 'error',
+                status:
+                    detail?.code === 'SCHEMA_SELECTION_REQUIRED'
+                        ? 'selection-required'
+                        : 'error',
+                ...(Array.isArray(detail?.candidates)
+                    ? { candidates: detail.candidates }
+                    : {}),
                 code: detail?.code ?? 'SYNC_FAILED',
                 message:
                     detail?.error ??
@@ -917,12 +931,28 @@ const server = createServer(async (req, res) => {
                             'LOCAL_MODE_INVALID',
                             '입력 모드를 확인하세요.'
                         );
+                    const schemaSelection =
+                        url.searchParams.get('schema-source');
+                    if (
+                        schemaSelection &&
+                        (schemaSelection.length > 4096 ||
+                            /[\r\n\0]/.test(schemaSelection))
+                    ) {
+                        rejectJson(
+                            res,
+                            400,
+                            'SCHEMA_SELECTION_INVALID',
+                            '스키마 입력 선택을 확인하세요.'
+                        );
+                        return;
+                    }
                     startSync(
                         branch,
                         repositoryUrl,
                         primaryRepository(config),
                         local,
-                        mode
+                        mode,
+                        schemaSelection
                     );
                 } catch (error) {
                     res.writeHead(400, {

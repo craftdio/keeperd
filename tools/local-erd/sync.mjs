@@ -36,7 +36,6 @@ import { githubGitEnvironment } from './git-credentials.mjs';
 import {
     flywayDockerArguments,
     isSchemaInputFile,
-    schemaInputPaths,
     SchemaReplayError,
 } from './schema-replay.mjs';
 import {
@@ -195,11 +194,16 @@ async function sync(state) {
             }
         }
     }
+    const schemaSelectionArg = process.argv
+        .find((arg) => arg.startsWith('--schema-source='))
+        ?.slice(16);
+    const schemaSelection =
+        schemaSelectionArg === 'auto' ? undefined : schemaSelectionArg;
     const captures = localRepo
         ? new Map(
               branches.map((b) => [
                   b,
-                  captureLocalSource(localRepo, b, localMode),
+                  captureLocalSource(localRepo, b, localMode, schemaSelection),
               ])
           )
         : null;
@@ -217,28 +221,32 @@ async function sync(state) {
                   ).trim(),
               ])
           );
-    const remoteCapture = (revision) => {
+    const remoteInputs = new Map();
+    const remoteCapture = (revision, selection = schemaSelection) => {
         const files = new Map();
-        for (const directory of schemaInputPaths) {
-            const names = git(
-                'ls-tree',
-                '-r',
-                '--name-only',
-                revision,
-                directory
-            )
-                .trim()
-                .split('\n')
-                .filter(isSchemaInputFile);
-            for (const name of names)
-                files.set(name, git('show', `${revision}:${name}`));
+        const entries = git('ls-tree', '-rz', revision)
+            .split('\0')
+            .filter(Boolean);
+        for (const entry of entries) {
+            const match = /^(\d+) blob ([\da-f]+)\t([\s\S]+)$/.exec(entry);
+            if (!match || !isSchemaInputFile(match[3])) continue;
+            if (!['100644', '100755'].includes(match[1]))
+                throw new SchemaReplayError(
+                    'SCHEMA_UNSAFE_PATH',
+                    '스키마 입력의 symlink는 지원하지 않습니다.'
+                );
+            files.set(match[3], git('show', `${revision}:${match[3]}`));
         }
         return {
             sha: revision,
             files,
-            schemaSource: selectSchemaSource(files, repositoryUrl),
+            schemaSource: selectSchemaSource(files, repositoryUrl, selection),
         };
     };
+    // Resolve all inputs before starting Docker, including an unresolved choice.
+    if (!captures)
+        for (const branch of branches)
+            remoteInputs.set(branch, remoteCapture(revisions[branch]));
     const remoteComparisonBase = (branch) => {
         const selectedRef = `refs/remotes/origin/${branch}`;
         const candidates = ['develop', 'main'].filter(
@@ -517,7 +525,7 @@ async function sync(state) {
                   ? ''
                   : `${repositoryKey(repositoryUrl)}:`;
             const sha = revisions[branch];
-            const replayInput = input ?? remoteCapture(sha);
+            const replayInput = input ?? remoteInputs.get(branch);
             const schemaSource = replayInput.schemaSource;
             const files = schemaSource.files;
             run('docker', [
@@ -568,8 +576,12 @@ async function sync(state) {
             if (comparisonBase) {
                 try {
                     const baseInput = localRepo
-                        ? captureLocalCommit(localRepo, comparisonBase.commit)
-                        : remoteCapture(comparisonBase.commit);
+                        ? captureLocalCommit(
+                              localRepo,
+                              comparisonBase.commit,
+                              schemaSource.id
+                          )
+                        : remoteCapture(comparisonBase.commit, schemaSource.id);
                     const baseDatabase = `${key}_base`;
                     run('docker', [
                         'exec',
@@ -811,6 +823,9 @@ async function sync(state) {
                     ...schemaAdditions,
                     comparison,
                 },
+                ...(schemaSelection
+                    ? { schemaSelection: schemaSource.id }
+                    : {}),
                 schemaSource: {
                     kind: schemaSource.kind,
                     label: schemaSource.label,
@@ -880,6 +895,7 @@ try {
                     : error instanceof StateLockError
                       ? 'KEEPERD_ALREADY_RUNNING'
                       : 'SYNC_FAILED',
+            ...(error.candidates ? { candidates: error.candidates } : {}),
             error:
                 error instanceof LocalSourceError ||
                 error instanceof SchemaReplayError ||

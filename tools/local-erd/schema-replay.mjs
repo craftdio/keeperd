@@ -1,13 +1,12 @@
-export const schemaInputDirectories = [
-    'db/schema',
-    'db/migration',
-    'src/main/resources/db/migration',
-    'alembic',
-];
-
+// Git pathspecs collect only potential schema inputs, at any repository depth.
 export const schemaInputPaths = [
-    ...schemaInputDirectories,
+    '*.sql',
+    '*.hcl',
     'alembic.ini',
+    '*/alembic/versions/*.py',
+    'alembic/versions/*.py',
+    '*/alembic/env.py',
+    'alembic/env.py',
     'Dockerfile',
     'docker-compose.yml',
     '.env.example',
@@ -15,20 +14,18 @@ export const schemaInputPaths = [
 
 export function isSchemaInputFile(name) {
     return (
-        ((name.startsWith('db/schema/') ||
-            name.startsWith('db/migration/') ||
-            name.startsWith('src/main/resources/db/migration/')) &&
-            name.endsWith('.sql')) ||
-        name === 'alembic.ini' ||
-        name === 'Dockerfile' ||
-        name === 'docker-compose.yml' ||
-        name === '.env.example' ||
-        name === 'alembic/env.py' ||
-        (name.startsWith('alembic/versions/') && name.endsWith('.py'))
+        !ignoredSchemaPath.test(name) &&
+        (/\.(?:sql|hcl)$/.test(name) ||
+            /(?:^|\/)(?:alembic\.ini|Dockerfile|docker-compose\.yml|\.env\.example)$/.test(
+                name
+            ) ||
+            /(?:^|\/)alembic\/(?:env\.py|versions\/[^/]+\.py)$/.test(name))
     );
 }
 
 export const supportedSchemaMethods = [
+    'Atlas 설정의 정적 SQL 참조 (atlas.hcl의 src / schema.src / migration.dir)',
+    'SQL 자동 탐색 (임의 경로의 선언 스키마·순차 마이그레이션)',
     'Atlas 선언 SQL (db/schema/*.sql)',
     'debut 순차 SQL (db/migration/*.sql)',
     '설정된 Flyway SQL (src/main/resources/db/migration/{V,R}*.sql)',
@@ -211,7 +208,391 @@ export function resolveAirflowConfiguration(input, repositoryUrl, profile) {
     };
 }
 
-export function selectSchemaSource(input, repositoryUrl = '') {
+// Read only static HCL attributes. Never evaluate repository expressions or programs.
+function atlasTokens(text) {
+    const tokens = [];
+    const pattern =
+        /\s+|#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|[A-Za-z_][\w-]*|./gy;
+    for (const match of text.matchAll(pattern)) {
+        const value = match[0];
+        if (/^\s|^#|^\/\/|^\/\*/.test(value)) continue;
+        tokens.push(value);
+    }
+    return tokens;
+}
+
+function atlasBlocks(text) {
+    const tokens = atlasTokens(text);
+    let cursor = 0;
+    const body = () => {
+        const attributes = new Map(),
+            blocks = [];
+        while (cursor < tokens.length && tokens[cursor] !== '}') {
+            const key = tokens[cursor++];
+            if (tokens[cursor] === '=') {
+                cursor++;
+                const expression = [];
+                let depth = 0;
+                while (cursor < tokens.length) {
+                    const token = tokens[cursor];
+                    if (
+                        !depth &&
+                        (token === '}' ||
+                            (expression.length &&
+                                /^[\w-]+$/.test(token) &&
+                                (tokens[cursor + 1] === '=' ||
+                                    tokens[cursor + 1] === '{')))
+                    )
+                        break;
+                    if (token === '[' || token === '(' || token === '{')
+                        depth++;
+                    if (token === ']' || token === ')' || token === '}')
+                        depth--;
+                    expression.push(token);
+                    cursor++;
+                    // A quoted label followed by a block starts the next entry.
+                    if (
+                        !depth &&
+                        tokens[cursor + 1]?.startsWith('"') &&
+                        tokens[cursor + 2] === '{'
+                    )
+                        break;
+                }
+                attributes.set(key, expression);
+            } else {
+                const labels = [];
+                while (tokens[cursor]?.startsWith('"'))
+                    labels.push(JSON.parse(tokens[cursor++]));
+                if (tokens[cursor] !== '{') continue;
+                cursor++;
+                const child = body();
+                if (tokens[cursor] === '}') cursor++;
+                blocks.push({ key, labels, ...child });
+            }
+        }
+        return { attributes, blocks };
+    };
+    return body().blocks;
+}
+
+function staticStrings(expression) {
+    if (!expression?.length) return null;
+    const values = expression.filter(
+        (token) => !['[', ']', ','].includes(token)
+    );
+    if (
+        !values.length ||
+        values.some((token) => !/^"(?:\\.|[^"\\])*"$/.test(token))
+    )
+        return null;
+    const strings = values.map((token) => JSON.parse(token));
+    return strings.some((value) => value.includes('${') || value.includes('%{'))
+        ? null
+        : strings;
+}
+
+function schemaChoice(candidates, selection) {
+    // Environments pointing at identical inputs do not require a choice.
+    const unique = [
+        ...new Map(
+            candidates.map((candidate) => [candidate.id, candidate])
+        ).values(),
+    ];
+    if (selection) {
+        const selected = unique.find((candidate) => candidate.id === selection);
+        if (selected && !selected.problem) return selected;
+        if (selected?.problem)
+            throw new SchemaReplayError(
+                'SCHEMA_CONFIGURATION_MISSING',
+                selected.problem
+            );
+        throw new SchemaReplayError(
+            'SCHEMA_SELECTION_STALE',
+            '선택했던 스키마 입력이 현재 브랜치에 없습니다. 다시 Sync하여 후보를 선택하세요.'
+        );
+    }
+    if (unique.length && unique.every((candidate) => candidate.problem)) {
+        throw new SchemaReplayError(
+            'SCHEMA_CONFIGURATION_MISSING',
+            unique
+                .map(
+                    (candidate) => `${candidate.evidence}: ${candidate.problem}`
+                )
+                .join(' · ')
+        );
+    }
+    if (unique.length === 1) {
+        return unique[0];
+    }
+    if (unique.length) {
+        const error = new SchemaReplayError(
+            'SCHEMA_SELECTION_REQUIRED',
+            '스키마 입력을 자동으로 확정할 수 없습니다. 사용할 입력을 선택하세요.'
+        );
+        error.candidates = unique.map(
+            ({ id, label, path, files, evidence, problem }) => ({
+                id,
+                label,
+                path,
+                files: files.length,
+                evidence,
+                ...(problem ? { problem } : {}),
+            })
+        );
+        throw error;
+    }
+    return null;
+}
+
+const ignoredSchemaPath =
+    /(?:^|\/)(?:node_modules|\.git|vendor|dist|build)(?:\/|$)/;
+const incidentalSqlPath =
+    /(?:^|\/)(?:tests?|__tests__|fixtures?|examples?|docs?|seeds?|rollbacks?|down)(?:\/|$)/i;
+const sqlStructure = (sql) =>
+    sql.replace(
+        /'(?:''|\\.|[^'\\])*'|(\$(?:[A-Za-z_]\w*)?\$)[\s\S]*?\1|\/\*[\s\S]*?\*\/|--[^\n]*/g,
+        ''
+    );
+
+function detectedSchemaSources(input) {
+    const names = [...input.keys()].sort();
+    const candidates = [];
+    const configuredRoots = new Set();
+    for (const config of names.filter((name) =>
+        /(?:^|\/)atlas\.hcl$/.test(name)
+    )) {
+        const root = config.includes('/')
+            ? config.slice(0, config.lastIndexOf('/') + 1)
+            : '';
+        configuredRoots.add(root);
+        let environments;
+        try {
+            environments = atlasBlocks(input.get(config)).filter(
+                (block) => block.key === 'env'
+            );
+        } catch {
+            environments = [];
+        }
+        if (!environments.length)
+            candidates.push({
+                id: `config:${config}`,
+                kind: 'atlas-schema',
+                label: 'Atlas 설정 확인 필요',
+                path: config,
+                files: [],
+                evidence: config,
+                problem:
+                    '환경과 정적 schema.src를 확인하세요. 동적 설정은 자동 실행하지 않습니다.',
+            });
+        for (const env of environments) {
+            const schema = env.blocks.find((block) => block.key === 'schema');
+            const migration = env.blocks.find(
+                (block) => block.key === 'migration'
+            );
+            const sourceExpression =
+                schema?.attributes.get('src') ?? env.attributes.get('src');
+            const expression =
+                sourceExpression ?? migration?.attributes.get('dir');
+            const urls = staticStrings(expression);
+            const kind = sourceExpression ? 'atlas-schema' : 'sql-migrations';
+            const evidence = `${config} · ${env.labels[0] ?? 'env'}`;
+            const files = new Set();
+            const targets = [];
+            let problem;
+            if (!urls)
+                problem =
+                    '정적 file:// 스키마 경로를 해석할 수 없습니다. 변수·외부 프로그램·원격 입력은 자동 실행하지 않습니다.';
+            for (const url of urls ?? []) {
+                const relative = url.startsWith('file://')
+                    ? url.slice(7)
+                    : null;
+                if (
+                    !relative ||
+                    relative.startsWith('/') ||
+                    /[?%\\]/.test(relative) ||
+                    [...relative].some(
+                        (character) => character.charCodeAt(0) < 32
+                    )
+                ) {
+                    problem =
+                        '저장소 내부의 정적 file:// SQL 경로만 사용할 수 있습니다.';
+                    continue;
+                }
+                const parts = `${root}${relative}`.split('/');
+                const normalized = [];
+                for (const part of parts) {
+                    if (part === '..') {
+                        if (!normalized.length) {
+                            problem = '스키마 경로가 저장소 밖을 가리킵니다.';
+                            break;
+                        }
+                        normalized.pop();
+                    } else if (part && part !== '.') normalized.push(part);
+                }
+                const target = normalized.join('/');
+                targets.push(target);
+                const matches = names.filter(
+                    (name) => name === target || name.startsWith(target + '/')
+                );
+                const sql = matches.filter((name) => name.endsWith('.sql'));
+                if (matches.some((name) => name.endsWith('.hcl')))
+                    problem =
+                        'Atlas HCL 스키마 재현은 아직 지원하지 않습니다. SQL 스키마 입력을 선택하세요.';
+                if (!sql.length)
+                    problem ??= `스키마 SQL을 찾지 못했습니다: ${target}`;
+                for (const name of sql) files.add(name);
+            }
+            for (const attribute of ['dev', 'url']) {
+                const value = staticStrings(env.attributes.get(attribute))?.[0];
+                if (
+                    value &&
+                    !/^(?:postgres(?:ql)?:|docker:\/\/postgres(?:ql)?\/)/i.test(
+                        value
+                    )
+                )
+                    problem = '현재 스키마 Sync는 PostgreSQL만 지원합니다.';
+            }
+            const sorted = [...files]
+                .filter(
+                    (name) =>
+                        kind !== 'sql-migrations' || !/\.down\.sql$/i.test(name)
+                )
+                .sort((a, b) =>
+                    kind === 'sql-migrations'
+                        ? a.localeCompare(b, 'en', { numeric: true })
+                        : a.localeCompare(b)
+                );
+            candidates.push({
+                id: `atlas:${kind}:${targets.sort().join('|') || evidence}`,
+                kind,
+                label:
+                    kind === 'atlas-schema'
+                        ? 'Atlas 선언 스키마'
+                        : 'Atlas SQL 마이그레이션',
+                prefix: root,
+                path: urls?.join(' · ') ?? config,
+                files: sorted,
+                evidence,
+                ...(problem ? { problem } : {}),
+            });
+        }
+    }
+    for (const name of names.filter(
+        (name) => name.endsWith('.hcl') && !incidentalSqlPath.test(name)
+    )) {
+        if ([...configuredRoots].some((root) => name.startsWith(root)))
+            continue;
+        if (!/^\s*(?:schema|table)\s+"/m.test(input.get(name))) continue;
+        candidates.push({
+            id: `hcl:${name}`,
+            kind: 'atlas-hcl',
+            label: 'Atlas HCL 스키마',
+            path: name,
+            files: [name],
+            evidence: 'HCL 스키마 정의 감지',
+            problem:
+                'Atlas HCL 스키마 재현은 아직 지원하지 않습니다. SQL 스키마 입력이 필요합니다.',
+        });
+    }
+    const configuredFiles = new Set(
+        candidates.flatMap((candidate) => candidate.files)
+    );
+    const groups = new Map();
+    for (const name of names.filter(
+        (name) =>
+            name.endsWith('.sql') &&
+            !/\.down\.sql$/i.test(name) &&
+            !incidentalSqlPath.test(name)
+    )) {
+        if (
+            configuredFiles.has(name) ||
+            [...configuredRoots].some((root) => name.startsWith(root))
+        )
+            continue;
+        const sql = sqlStructure(input.get(name));
+        if (
+            !/\b(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|SCHEMA|TYPE|VIEW|INDEX|EXTENSION|FUNCTION|SEQUENCE)|ALTER\s+TABLE)\b/i.test(
+                sql
+            )
+        )
+            continue;
+        if (/(?:^|\/)(?:V[^/]*__|R__)/i.test(name)) continue; // Flyway requires its configured runner.
+        const directory = name.includes('/')
+            ? name.slice(0, name.lastIndexOf('/') + 1)
+            : '';
+        const schemaDirectory =
+            /^(.*\/(?:schema|schemas)\/|(?:schema|schemas)\/)/i.exec(name)?.[0];
+        const migrationDirectory =
+            /^(.*\/(?:migration|migrations)\/|(?:migration|migrations)\/)/i.exec(
+                name
+            )?.[0];
+        const prefix = schemaDirectory ?? migrationDirectory ?? directory;
+        const migration =
+            !schemaDirectory &&
+            (migrationDirectory || /(?:^|\/)\d[^/]*\.sql$/.test(name));
+        const kind = migration ? 'sql-migrations' : 'atlas-schema';
+        const key = `${kind}:${prefix}`;
+        if (!groups.has(key))
+            groups.set(key, {
+                id: `sql:${key}`,
+                kind,
+                label: migration ? 'SQL 마이그레이션' : 'SQL 선언 스키마',
+                prefix,
+                path: `${prefix}*.sql`,
+                files: [],
+                evidence: 'SQL 경로와 테이블 정의 감지',
+                recursive: Boolean(schemaDirectory || migrationDirectory),
+            });
+        groups.get(key).files.push(name);
+    }
+    for (const group of groups.values()) {
+        // Include every SQL file in the inferred input, not only files with CREATE TABLE.
+        group.files = names.filter(
+            (name) =>
+                name.endsWith('.sql') &&
+                !incidentalSqlPath.test(name) &&
+                !/\.down\.sql$/i.test(name) &&
+                !configuredFiles.has(name) &&
+                ![...configuredRoots].some((root) => name.startsWith(root)) &&
+                (group.prefix
+                    ? name.startsWith(group.prefix) &&
+                      (group.recursive ||
+                          !name.slice(group.prefix.length).includes('/'))
+                    : !name.includes('/'))
+        );
+        if (group.files.some((name) => /(?:^|\/)(?:V[^/]*__|R__)/i.test(name)))
+            continue;
+        if (
+            group.kind === 'atlas-schema' &&
+            group.files.some((name) =>
+                /\b(?:ALTER\s+TABLE|DROP\s+TABLE|INSERT\s+INTO)\b/i.test(
+                    sqlStructure(input.get(name))
+                )
+            )
+        )
+            group.problem =
+                '선언 스키마와 변경·데이터 SQL이 섞여 있습니다. 입력 구성을 확인하세요.';
+        if (group.kind === 'sql-migrations')
+            group.files.sort((a, b) =>
+                a.localeCompare(b, 'en', { numeric: true })
+            );
+        candidates.push(group);
+    }
+    for (const candidate of candidates) {
+        if (
+            candidate.files.some((name) =>
+                /--\s*(?:\+goose\s+Down|\+migrate\s+Down|migrate:down)/i.test(
+                    input.get(name)
+                )
+            )
+        )
+            candidate.problem =
+                'Up/Down 구간이 함께 들어 있는 SQL은 전용 마이그레이션 실행 설정이 필요합니다.';
+    }
+    return candidates;
+}
+
+export function selectSchemaSource(input, repositoryUrl = '', selection) {
     const names = [...(input instanceof Map ? input.keys() : input)];
     const configuredAirflow = airflowProfile(repositoryUrl);
     if (configuredAirflow) {
@@ -319,7 +700,82 @@ export function selectSchemaSource(input, repositoryUrl = '') {
             path: 'db/migration/*.sql',
         },
     ];
-    for (const definition of definitions) {
+    if (input instanceof Map) {
+        const detected = detectedSchemaSources(input);
+        // Retain the established db/schema-over-db/migration preference per service.
+        const standard = [];
+        if (!names.includes('atlas.hcl')) {
+            for (const definition of definitions) {
+                const files = names
+                    .filter(
+                        (name) =>
+                            name.startsWith(definition.prefix) &&
+                            name.endsWith('.sql') &&
+                            !/\.down\.sql$/i.test(name)
+                    )
+                    .sort();
+                if (files.length) {
+                    const inferred = detected.find(
+                        (candidate) =>
+                            candidate.prefix === definition.prefix &&
+                            candidate.kind === definition.kind
+                    );
+                    standard.push({
+                        ...definition,
+                        id: `sql:${definition.kind}:${definition.prefix}`,
+                        files: inferred?.files ?? files,
+                        ...(inferred?.problem
+                            ? { problem: inferred.problem }
+                            : files.some((name) =>
+                                    /--\s*(?:\+goose\s+Down|\+migrate\s+Down|migrate:down)/i.test(
+                                        input.get(name)
+                                    )
+                                )
+                              ? {
+                                    problem:
+                                        'Up/Down 구간이 함께 들어 있는 SQL은 전용 마이그레이션 실행 설정이 필요합니다.',
+                                }
+                              : {}),
+                        evidence: '기존 표준 SQL 경로',
+                    });
+                    break;
+                }
+            }
+        }
+        const candidates = [
+            ...standard,
+            ...detected.filter(
+                (candidate) =>
+                    !standard.some(
+                        (known) =>
+                            known.prefix === candidate.prefix &&
+                            known.kind === candidate.kind
+                    )
+            ),
+        ];
+        const preferred = candidates.filter((candidate) => {
+            if (
+                candidate.kind !== 'sql-migrations' ||
+                !candidate.id.startsWith('sql:')
+            )
+                return true;
+            const sibling = candidate.prefix.replace(
+                /migrations?\/$/i,
+                'schema/'
+            );
+            return !candidates.some(
+                (other) =>
+                    other.kind === 'atlas-schema' &&
+                    [
+                        sibling,
+                        sibling.replace(/schema\/$/, 'schemas/'),
+                    ].includes(other.prefix)
+            );
+        });
+        const source = schemaChoice(preferred, selection);
+        if (source) return source;
+    }
+    for (const definition of input instanceof Map ? [] : definitions) {
         const files = names
             .filter(
                 (name) =>

@@ -23,15 +23,24 @@ Use the repository/branch title in the editor to switch inputs. Refresh actions 
 
 **Workspace storage is SQLite. Schema replay uses a temporary PostgreSQL 17 container.** You do not install a PostgreSQL server or connect KeepERD to your production database.
 
-| Input                | Support                                                                                                          |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `db/schema/*.sql`    | Preferred declarative schema input.                                                                              |
-| `db/migration/*.sql` | Sequential SQL replay when declarative schema files are absent.                                                  |
-| Flyway SQL           | Configured repositories only; versioned and repeatable migrations use the official runner.                       |
-| Alembic revisions    | Configured repositories only; the runner requires a single migration head.                                       |
-| Airflow metadata     | Configured repositories only; reproduces Airflow's metadata database, without running DAGs or business services. |
+KeepERD scans the selected Git revision (or supported working changes) for schema inputs at any repository depth. You do not need to move schema files into a KeepERD-specific directory.
 
-Schema Sync currently targets PostgreSQL. Other database engines, arbitrary migration configurations, production database imports, dumps, and ORM model inference are outside this Sync workflow. See the [schema replay profiles](schema-replay.mjs) for the supported repository configurations.
+| Input                      | Detection                                                                                                                                                                                                                                                             |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Atlas configuration        | Reads static `src`, `schema.src`, or `migration.dir` references in `atlas.hcl`, including SQL file lists and directories. Relative paths are resolved from the configuration's directory. A declared schema takes precedence over migrations in the same environment. |
+| SQL files                  | Uses SQL contents and directory/file names to find declarations and sequential migrations, including nested `schema/`, `schemas/`, `migration/`, and `migrations/` directories.                                                                                       |
+| Standard SQL paths         | Preserves the `db/schema/*.sql` preference over sibling `db/migration/*.sql`.                                                                                                                                                                                         |
+| Flyway / Alembic / Airflow | Existing configured runners below remain supported.                                                                                                                                                                                                                   |
+
+A single clear input is used automatically. Environments referring to the same normalized Atlas paths are combined. When services or environments have different inputs, Sync shows their paths and detection evidence and asks you to choose. The choice is saved with the successful ERD, reused on later Syncs, and applied to the comparison-base commit. If the choice disappears, the browser requests fresh detection. A missing comparison input makes the comparison unavailable rather than comparing a different service.
+
+Automatic SQL discovery excludes test fixtures, examples, docs, seeds, rollback directories, dependency/build output, and `.down.sql` files. Numbered migrations use natural numeric order. SQL with combined Up/Down directives requires a dedicated runner; KeepERD does not execute both directions. Explicit Atlas SQL references can include files outside the conventional schema directories.
+
+Atlas configuration is read as static data. KeepERD does not run repository programs, evaluate variables/data sources, connect to a configured database URL, or fetch remote schema inputs. Dynamic references, Atlas HCL schema definitions, unsupported database engines, and mixed declarations/change SQL receive specific guidance. A known unusable candidate is shown as unavailable; if all inputs are unusable, Sync explains the configuration problem. Symlinks and paths outside the repository are rejected. No temporary database is started until inputs have been resolved, and failed or ambiguous Syncs keep the existing ERD.
+
+For CLI use, an ambiguous result returns `SCHEMA_SELECTION_REQUIRED` with candidate IDs. Retry with the chosen ID as `--schema-source=ID`; `--schema-source=auto` requests fresh detection. Only current detected candidates can be selected.
+
+Schema Sync currently targets PostgreSQL. Other database engines, arbitrary migration runners, production database imports, dumps, and ORM model inference are outside this Sync workflow. See the [schema replay profiles](schema-replay.mjs) for the supported repository configurations.
 
 <details>
 <summary>Configured runners</summary>
