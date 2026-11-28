@@ -88,12 +88,12 @@ test(
                 columns: [{ ...raw.columns[0], type: 'integer' }],
             };
             const gitStub = `#!${process.execPath}\nconst fs=require('node:fs'),path=require('node:path'),a=process.argv.slice(2),input=JSON.parse(process.env.SYNC_TEST_INPUT||'null'); if(a[0]==='clone')fs.mkdirSync(path.join(a.at(-1),'.git'),{recursive:true});else if(a.includes('get-url'))console.log(process.env.SYNC_TEST_REPOSITORY);else if(a.includes('merge-base'))console.log('def456');else if(a.includes('rev-list'))console.log('1');else if(a.includes('rev-parse'))console.log(a.join(' ').includes('develop')?'develop123':'abc123');else if(a.includes('ls-tree')&&input)process.stdout.write(Object.keys(input).map(n=>'100644 blob abc123\\t'+n+'\\0').join(''));else if(a.includes('show')&&input)console.log(input[a.at(-1).slice(a.at(-1).indexOf(':')+1)]);else if(a.includes('ls-tree'))console.log(process.env.SYNC_TEST_FAIL?'':'100644 blob abc123\\tdb/schema/users.sql\\0'+'100644 blob def456\\tdb/migration/001.sql\\0');else if(a.includes('show'))console.log(a.at(-1).includes('db/schema/')?'CREATE TABLE users(id bigint); CREATE TABLE roles(id bigint);':'FAIL_IF_MIGRATION_IS_REPLAYED');`;
-            const dockerStub = `#!${process.execPath}\nconst fs=require('node:fs'),a=process.argv.slice(2);if(a.includes('-qAt'))console.log(a[a.indexOf('-d')+1].endsWith('_base')?${JSON.stringify(JSON.stringify(baseRaw))}:${JSON.stringify(JSON.stringify(raw))});else if(a.includes('psql')&&fs.readFileSync(0,'utf8').includes('FAIL_IF_MIGRATION_IS_REPLAYED'))process.exit(1);`;
+            const dockerStub = `#!${process.execPath}\nconst fs=require('node:fs'),a=process.argv.slice(2);fs.appendFileSync(process.env.SYNC_TEST_DOCKER_LOG,JSON.stringify(a)+'\\n');if(a.includes('-qAt'))console.log(a[a.indexOf('-d')+1].endsWith('_base')?${JSON.stringify(JSON.stringify(baseRaw))}:${JSON.stringify(JSON.stringify(raw))});else if(a.includes('psql')&&fs.readFileSync(0,'utf8').includes('FAIL_IF_MIGRATION_IS_REPLAYED'))process.exit(1);`;
             writeFileSync(path.join(bin, 'git'), gitStub, { mode: 0o755 });
             writeFileSync(path.join(bin, 'docker'), dockerStub, {
                 mode: 0o755,
             });
-            const run = (url, fail = false, input = null) =>
+            const run = (url, fail = false, input = null, selection) =>
                 spawnSync(
                     process.execPath,
                     [
@@ -101,6 +101,7 @@ test(
                         '--offline',
                         '--branch=main',
                         `--repository=${url}`,
+                        ...(selection ? [`--schema-source=${selection}`] : []),
                     ],
                     {
                         cwd: root,
@@ -108,6 +109,7 @@ test(
                         env: {
                             ...process.env,
                             PATH: `${bin}:${process.env.PATH}`,
+                            SYNC_TEST_DOCKER_LOG: path.join(root, 'docker.log'),
                             SYNC_TEST_REPOSITORY: url,
                             SYNC_TEST_INPUT: JSON.stringify(input),
                             SYNC_TEST_FAIL: fail ? '1' : '',
@@ -196,6 +198,40 @@ test(
                     .path,
                 'file://schema'
             );
+            const multi = {
+                'api/schema/users.sql': 'CREATE TABLE users(id bigint);',
+                'admin/schema/users.sql':
+                    'CREATE TABLE admin_users(id bigint);',
+            };
+            const beforeChoice = readFileSync(file, 'utf8');
+            const beforeDocker = readFileSync(
+                path.join(root, 'docker.log'),
+                'utf8'
+            );
+            const choice = run(other, false, multi);
+            assert.equal(
+                readFileSync(path.join(root, 'docker.log'), 'utf8'),
+                beforeDocker
+            );
+            assert.equal(choice.status, 1);
+            const detail = JSON.parse(choice.stderr.trim().split('\n').at(-1));
+            assert.equal(detail.code, 'SCHEMA_SELECTION_REQUIRED');
+            assert.equal(detail.candidates.length, 2);
+            assert.equal(readFileSync(file, 'utf8'), beforeChoice);
+            const selected = detail.candidates.find((candidate) =>
+                candidate.path.startsWith('api/')
+            ).id;
+            const chosen = run(other, false, multi, selected);
+            assert.equal(chosen.status, 0, chosen.stderr);
+            const chosenSnapshot = JSON.parse(readFileSync(file, 'utf8'))
+                .snapshots[1];
+            assert.equal(chosenSnapshot.schemaSelection, selected);
+            assert.equal(chosenSnapshot.schemaSource.path, 'api/schema/*.sql');
+            assert.equal(
+                chosenSnapshot.schemaAdditions.comparison.kind,
+                'branch-base'
+            );
+            assert.equal(run(other, false, multi, 'not-a-candidate').status, 1);
             const beforeFailure = readFileSync(file, 'utf8');
             assert.equal(run(other, true).status, 1);
             assert.equal(readFileSync(file, 'utf8'), beforeFailure);

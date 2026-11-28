@@ -67,7 +67,13 @@ test(
                 );
             writeFileSync(
                 path.join(tools, 'sync.mjs'),
-                'console.log("PROGRESS 90 captured local input");'
+                `import fs from 'node:fs';
+const choiceFile = new URL('../../choice.json', import.meta.url);
+const selection = process.argv.find(arg => arg.startsWith('--schema-source='));
+if (fs.existsSync(choiceFile) && !selection) {
+    console.error(JSON.stringify({code:'SCHEMA_SELECTION_REQUIRED', error:'스키마 선택 필요', candidates:[{id:'sql:atlas-schema:api/schema/',path:'api/schema/*.sql',files:1,evidence:'SQL 감지',label:'SQL 선언 스키마'}]}));
+    process.exitCode=1;
+} else { fs.writeFileSync(new URL('../../selection.txt', import.meta.url), selection ?? 'auto'); console.log('PROGRESS 90 captured local input'); }`
             );
             writeFileSync(
                 path.join(tools, 'build.mjs'),
@@ -403,6 +409,37 @@ process.exit(child.status ?? 1);
                     await new Promise((resolve) => setTimeout(resolve, 20));
             } while (result.status === 'running' && Date.now() < end);
             assert.equal(result.status, 'success');
+            writeFileSync(path.join(root, 'choice.json'), '{}');
+            const submit = (selection = '') =>
+                fetch(
+                    `${base}/api/sync?branch=main&local=${registered.id}${selection ? `&schema-source=${encodeURIComponent(selection)}` : ''}`,
+                    { method: 'POST', headers: { 'X-Local-ERD': 'sync' } }
+                );
+            const finish = async () => {
+                for (let i = 0; i < 100; i++) {
+                    const value = await fetch(`${base}/api/sync`).then((r) =>
+                        r.json()
+                    );
+                    if (value.status !== 'running') return value;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                assert.fail('Sync did not finish');
+            };
+            assert.equal((await submit()).status, 202);
+            const ambiguous = await finish();
+            assert.equal(ambiguous.status, 'selection-required');
+            assert.equal(ambiguous.candidates[0].path, 'api/schema/*.sql');
+            assert.equal(
+                (await submit(ambiguous.candidates[0].id)).status,
+                202
+            );
+            assert.equal((await finish()).status, 'success');
+            assert.equal(
+                readFileSync(path.join(root, 'selection.txt'), 'utf8'),
+                '--schema-source=sql:atlas-schema:api/schema/'
+            );
+            assert.equal((await submit('x'.repeat(4097))).status, 400);
+
             assert.equal(
                 (
                     await fetch(

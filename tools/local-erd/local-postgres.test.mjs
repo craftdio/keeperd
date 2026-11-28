@@ -53,6 +53,7 @@ test(
                 'airflow-replay.mjs',
                 'atomic-publish.mjs',
                 'branches.mjs',
+                'cli-command.mjs',
                 'local-source.mjs',
                 'schema-replay.mjs',
                 'sync-errors.mjs',
@@ -166,6 +167,36 @@ test(
             assert.deepEqual(
                 declared.diagram.tables[0].fields.map((field) => field.name),
                 ['id', 'declared_column']
+            );
+            mkdirSync(path.join(repo, 'services/api/schema'), {
+                recursive: true,
+            });
+            writeFileSync(
+                path.join(repo, 'atlas.hcl'),
+                'env "local" { schema { src = "file://services/api/schema" } }'
+            );
+            writeFileSync(
+                path.join(repo, 'services/api/schema/teams.sql'),
+                'CREATE TABLE teams(id bigint PRIMARY KEY, automatically_discovered text);'
+            );
+            run('--worktree');
+            const discovered = JSON.parse(
+                readFileSync(
+                    path.join(root, '.local-erd/data/snapshots.json'),
+                    'utf8'
+                )
+            ).snapshots.find((s) => s.source.mode === 'worktree');
+            assert.equal(
+                discovered.schemaSource.path,
+                'file://services/api/schema'
+            );
+            assert.deepEqual(
+                discovered.diagram.tables.map((table) => table.name),
+                ['teams']
+            );
+            assert.deepEqual(
+                discovered.diagram.tables[0].fields.map((field) => field.name),
+                ['id', 'automatically_discovered']
             );
         } finally {
             rmSync(root, { recursive: true, force: true });

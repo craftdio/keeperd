@@ -579,3 +579,30 @@ test('discovers nested Atlas inputs in commits and worktree files, including con
             working.fingerprint
         );
     }));
+
+test('passes an explicit choice through local commit and worktree captures', () =>
+    fixture(({ repo, git, write }) => {
+        git('rm', 'db/migration/001.sql');
+        write('api/schema/users.sql', 'CREATE TABLE users(id bigint);');
+        write('admin/schema/users.sql', 'CREATE TABLE admin_users(id bigint);');
+        git('add', '.');
+        git('commit', '-m', 'multiple services');
+        assert.throws(() => captureLocalSource(repo, 'main'), {
+            code: 'SCHEMA_SELECTION_REQUIRED',
+        });
+        const choice = 'sql:atlas-schema:api/schema/';
+        const committed = captureLocalSource(repo, 'main', 'commit', choice);
+        assert.deepEqual(committed.schemaSource.files, [
+            'api/schema/users.sql',
+        ]);
+        assert.deepEqual(
+            captureLocalCommit(repo, committed.sha, choice).schemaSource.files,
+            committed.schemaSource.files
+        );
+        write('api/schema/roles.sql', 'CREATE TABLE roles(id bigint);');
+        assert.equal(
+            captureLocalSource(repo, 'main', 'worktree', choice).schemaSource
+                .files.length,
+            2
+        );
+    }));

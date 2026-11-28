@@ -1209,6 +1209,8 @@ select.onchange = () => {
     refreshActions();
 };
 function busy() {
+    panel.querySelector('#erd-schema-choices')?.remove();
+    progress.hidden = false;
     active = true;
     window.dispatchEvent(new CustomEvent('local-erd-busy', { detail: true }));
     toolbar.classList.add('busy');
@@ -1246,6 +1248,60 @@ close.onclick = () => {
     panel.classList.remove('visible');
     syncButton.focus();
 };
+function chooseSchemaInput(job) {
+    fail(job.message);
+    label.textContent = '입력 선택';
+    progress.hidden = true;
+    panel.querySelector('#erd-schema-choices')?.remove();
+    const choices = document.createElement('div');
+    choices.id = 'erd-schema-choices';
+    const caption = document.createElement('label');
+    caption.htmlFor = 'erd-schema-source';
+    caption.textContent = '사용할 스키마 입력';
+    const input = document.createElement('select');
+    input.id = 'erd-schema-source';
+    input.style.cssText =
+        'display:block;width:100%;margin-top:8px;padding:10px;background:#172131;color:#e2e8f0;border:1px solid #475569;border-radius:7px';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = '스키마를 선택하세요';
+    input.append(placeholder);
+    for (const candidate of job.candidates ?? []) {
+        const option = document.createElement('option');
+        option.value = candidate.id;
+        option.disabled = Boolean(candidate.problem);
+        option.textContent = `${candidate.path} · ${candidate.evidence} · ${candidate.files}개${candidate.problem ? ' (확인 필요)' : ''}`;
+        input.append(option);
+    }
+    const detail = document.createElement('p');
+    detail.style.overflowWrap = 'anywhere';
+    detail.textContent =
+        '서로 다른 스키마 입력을 찾았습니다. 사용할 서비스 또는 환경을 선택하세요.';
+    const apply = document.createElement('button');
+    apply.id = 'erd-schema-apply';
+    apply.textContent = '이 입력으로 Sync';
+    apply.disabled = true;
+    input.onchange = () => {
+        const candidate = job.candidates.find(
+            (candidate) => candidate.id === input.value
+        );
+        apply.disabled = !candidate || Boolean(candidate.problem);
+        detail.textContent = candidate
+            ? `${candidate.label} · ${candidate.evidence} · ${candidate.path}`
+            : '사용할 스키마 입력을 선택하세요.';
+    };
+    apply.onclick = () => synchronize(false, input.value);
+    choices.append(caption, input, detail);
+    for (const candidate of job.candidates ?? []) {
+        if (!candidate.problem) continue;
+        const reason = document.createElement('p');
+        reason.textContent = `${candidate.evidence}: ${candidate.problem}`;
+        choices.append(reason);
+    }
+    choices.append(apply);
+    close.before(choices);
+    input.focus();
+}
 async function track(job) {
     message.textContent = job.message;
     progress.value = job.progress;
@@ -1258,6 +1314,18 @@ async function track(job) {
                 ),
             800
         );
+        return;
+    }
+    if (
+        job.code === 'SCHEMA_SELECTION_REQUIRED' &&
+        Array.isArray(job.candidates)
+    ) {
+        chooseSchemaInput(job);
+        return;
+    }
+    if (job.code === 'SCHEMA_SELECTION_STALE') {
+        fail(job.message);
+        await synchronize(false, 'auto');
         return;
     }
     if (job.status === 'error') {
@@ -1287,7 +1355,10 @@ async function track(job) {
         }
     }, 700);
 }
-async function synchronize(opening = false) {
+async function synchronize(
+    opening = false,
+    schemaSelection = selectedSnapshot()?.schemaSelection
+) {
     if (active) return;
     busy();
     message.textContent = opening
@@ -1298,7 +1369,7 @@ async function synchronize(opening = false) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     try {
         const r = await fetch(
-            `/api/sync?branch=${encodeURIComponent(select.value)}&repository=${encodeURIComponent(repositoryUrl)}${localId ? `&local=${encodeURIComponent(localId)}&mode=commit` : ''}`,
+            `/api/sync?branch=${encodeURIComponent(select.value)}&repository=${encodeURIComponent(repositoryUrl)}${localId ? `&local=${encodeURIComponent(localId)}&mode=commit` : ''}${schemaSelection ? `&schema-source=${encodeURIComponent(schemaSelection)}` : ''}`,
             {
                 method: 'POST',
                 headers: { 'X-Local-ERD': 'sync' },

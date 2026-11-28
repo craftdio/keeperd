@@ -194,11 +194,16 @@ async function sync(state) {
             }
         }
     }
+    const schemaSelectionArg = process.argv
+        .find((arg) => arg.startsWith('--schema-source='))
+        ?.slice(16);
+    const schemaSelection =
+        schemaSelectionArg === 'auto' ? undefined : schemaSelectionArg;
     const captures = localRepo
         ? new Map(
               branches.map((b) => [
                   b,
-                  captureLocalSource(localRepo, b, localMode),
+                  captureLocalSource(localRepo, b, localMode, schemaSelection),
               ])
           )
         : null;
@@ -216,7 +221,8 @@ async function sync(state) {
                   ).trim(),
               ])
           );
-    const remoteCapture = (revision) => {
+    const remoteInputs = new Map();
+    const remoteCapture = (revision, selection = schemaSelection) => {
         const files = new Map();
         const entries = git('ls-tree', '-rz', revision)
             .split('\0')
@@ -234,9 +240,13 @@ async function sync(state) {
         return {
             sha: revision,
             files,
-            schemaSource: selectSchemaSource(files, repositoryUrl),
+            schemaSource: selectSchemaSource(files, repositoryUrl, selection),
         };
     };
+    // Resolve all inputs before starting Docker, including an unresolved choice.
+    if (!captures)
+        for (const branch of branches)
+            remoteInputs.set(branch, remoteCapture(revisions[branch]));
     const remoteComparisonBase = (branch) => {
         const selectedRef = `refs/remotes/origin/${branch}`;
         const candidates = ['develop', 'main'].filter(
@@ -515,7 +525,7 @@ async function sync(state) {
                   ? ''
                   : `${repositoryKey(repositoryUrl)}:`;
             const sha = revisions[branch];
-            const replayInput = input ?? remoteCapture(sha);
+            const replayInput = input ?? remoteInputs.get(branch);
             const schemaSource = replayInput.schemaSource;
             const files = schemaSource.files;
             run('docker', [
@@ -566,8 +576,12 @@ async function sync(state) {
             if (comparisonBase) {
                 try {
                     const baseInput = localRepo
-                        ? captureLocalCommit(localRepo, comparisonBase.commit)
-                        : remoteCapture(comparisonBase.commit);
+                        ? captureLocalCommit(
+                              localRepo,
+                              comparisonBase.commit,
+                              schemaSource.id
+                          )
+                        : remoteCapture(comparisonBase.commit, schemaSource.id);
                     const baseDatabase = `${key}_base`;
                     run('docker', [
                         'exec',
@@ -809,6 +823,9 @@ async function sync(state) {
                     ...schemaAdditions,
                     comparison,
                 },
+                ...(schemaSelection
+                    ? { schemaSelection: schemaSource.id }
+                    : {}),
                 schemaSource: {
                     kind: schemaSource.kind,
                     label: schemaSource.label,
@@ -878,6 +895,7 @@ try {
                     : error instanceof StateLockError
                       ? 'KEEPERD_ALREADY_RUNNING'
                       : 'SYNC_FAILED',
+            ...(error.candidates ? { candidates: error.candidates } : {}),
             error:
                 error instanceof LocalSourceError ||
                 error instanceof SchemaReplayError ||

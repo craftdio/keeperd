@@ -401,7 +401,7 @@ export function checkRemoteBranch(repo, branch) {
     }
 }
 
-function capture(repo, branch, mode) {
+function capture(repo, branch, mode, selection) {
     validateBranch(branch);
     if (!['commit', 'worktree'].includes(mode))
         fail('LOCAL_MODE_INVALID', '로컬 입력 모드를 확인하세요.');
@@ -496,7 +496,11 @@ function capture(repo, branch, mode) {
             }
         }
     }
-    const schemaSource = selectSchemaSource(files, repo.repositoryUrl);
+    const schemaSource = selectSchemaSource(
+        files,
+        repo.repositoryUrl,
+        selection
+    );
     const fingerprint = hash(
         JSON.stringify(
             schemaSource.files.map((name) => [name, files.get(name)])
@@ -513,7 +517,7 @@ function capture(repo, branch, mode) {
     };
 }
 
-export function captureLocalCommit(repo, revision) {
+export function captureLocalCommit(repo, revision, selection) {
     if (typeof revision !== 'string' || !/^[\da-f]{7,64}$/i.test(revision))
         fail('LOCAL_REF_NOT_FOUND', '비교 기준 커밋을 찾을 수 없습니다.');
     let sha;
@@ -544,13 +548,13 @@ export function captureLocalCommit(repo, revision) {
     return {
         sha,
         files,
-        schemaSource: selectSchemaSource(files, repo.repositoryUrl),
+        schemaSource: selectSchemaSource(files, repo.repositoryUrl, selection),
     };
 }
 
-export function captureLocalSource(repo, branch, mode = 'commit') {
-    const first = capture(repo, branch, mode);
-    const second = capture(repo, branch, mode);
+export function captureLocalSource(repo, branch, mode = 'commit', selection) {
+    const first = capture(repo, branch, mode, selection);
+    const second = capture(repo, branch, mode, selection);
     if (
         first.sha !== second.sha ||
         first.captureFingerprint !== second.captureFingerprint

@@ -1239,3 +1239,136 @@ it('toggles a canvas table off and back on without dropping other shared tables'
         window.removeEventListener('keeperd-layout-selection', listener);
     }
 });
+
+it('asks only when schema inputs are ambiguous and retries with an explicit candidate', async () => {
+    const candidates = [
+        {
+            id: 'sql:atlas-schema:api/schema/',
+            label: 'SQL 선언 스키마',
+            path: 'api/schema/*.sql',
+            files: 2,
+            evidence: 'SQL 감지',
+        },
+        {
+            id: 'sql:atlas-schema:admin/schema/',
+            label: 'SQL 선언 스키마',
+            path: 'admin/schema/*.sql',
+            files: 1,
+            evidence: 'SQL 감지',
+        },
+        {
+            id: 'unsupported',
+            label: 'Atlas',
+            path: 'atlas.hcl',
+            files: 0,
+            evidence: 'atlas.hcl · prod',
+            problem: '동적 설정 확인 필요',
+        },
+    ];
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async (path, options) => {
+            if (path.startsWith('/api/branches'))
+                return response({ branches: ['main'] });
+            if (path === '/data/snapshots.json')
+                return response({ snapshots: [] });
+            if (path.startsWith('/api/sync') && options?.method === 'POST') {
+                if (path.includes('schema-source='))
+                    return response({
+                        status: 'running',
+                        message: '선택한 스키마 재현 중',
+                        progress: 10,
+                    });
+                return response({
+                    status: 'selection-required',
+                    code: 'SCHEMA_SELECTION_REQUIRED',
+                    message: '입력을 선택하세요',
+                    progress: 0,
+                    candidates,
+                });
+            }
+            return response({ status: 'idle' });
+        })
+    );
+    await import('./sync-ui.js');
+    choose('');
+    await vi.waitFor(() =>
+        expect(document.querySelector('#erd-sync-action').disabled).toBe(false)
+    );
+    vi.useFakeTimers();
+    document.querySelector('#erd-sync-action').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const input = document.querySelector('#erd-schema-source');
+    expect(input).not.toBeNull();
+    expect(input.value).toBe('');
+    expect(document.querySelector('#erd-schema-apply').disabled).toBe(true);
+    expect(input.options[3].disabled).toBe(true);
+    input.value = candidates[1].id;
+    input.dispatchEvent(new Event('change'));
+    document.querySelector('#erd-schema-apply').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetch).toHaveBeenCalledWith(
+        expect.stringContaining(
+            `schema-source=${encodeURIComponent(candidates[1].id)}`
+        ),
+        expect.objectContaining({ method: 'POST' })
+    );
+    expect(document.querySelector('#erd-schema-choices')).toBeNull();
+});
+
+it('reuses a saved schema choice and rediscovers inputs if the choice is stale', async () => {
+    const savedChoice = 'sql:atlas-schema:api/schema/';
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async (path, options) => {
+            if (path.startsWith('/api/branches'))
+                return response({ branches: ['main'] });
+            if (path === '/data/snapshots.json')
+                return response({
+                    snapshots: [
+                        {
+                            repositoryUrl,
+                            branch: 'main',
+                            diagram: { id: 'debut-main' },
+                            schemaSelection: savedChoice,
+                        },
+                    ],
+                });
+            if (path.startsWith('/api/sync') && options?.method === 'POST') {
+                return response(
+                    path.includes('schema-source=auto')
+                        ? {
+                              status: 'running',
+                              message: '자동 탐색 중',
+                              progress: 3,
+                          }
+                        : {
+                              status: 'error',
+                              code: 'SCHEMA_SELECTION_STALE',
+                              message: '입력이 바뀌었습니다',
+                              progress: 0,
+                          }
+                );
+            }
+            return response({ status: 'idle' });
+        })
+    );
+    await import('./sync-ui.js');
+    choose('');
+    await vi.waitFor(() =>
+        expect(document.querySelector('#erd-sync-action').disabled).toBe(false)
+    );
+    vi.useFakeTimers();
+    document.querySelector('#erd-sync-action').click();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetch).toHaveBeenCalledWith(
+        expect.stringContaining(
+            `schema-source=${encodeURIComponent(savedChoice)}`
+        ),
+        expect.objectContaining({ method: 'POST' })
+    );
+    expect(fetch).toHaveBeenCalledWith(
+        expect.stringContaining('schema-source=auto'),
+        expect.objectContaining({ method: 'POST' })
+    );
+});
