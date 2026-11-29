@@ -17,7 +17,7 @@ npm run local:start
 
 `local:init` installs dependencies and builds the Sync-enabled app. Use `npm run local:stop` to stop it from another terminal. `npm run dev` and `npm run build` retain the upstream editor workflow; use `npm run local:build` for KeepERD's repository Sync UI.
 
-Homebrew users receive a private pinned Node runtime automatically. Source development uses the runtime selected in your shell. No SQLite server or PostgreSQL server installation is required; workspace storage uses built-in SQLite, and schema replay uses temporary PostgreSQL 17 containers in Docker.
+Homebrew users receive a private pinned Node runtime automatically. Source development uses the runtime selected in your shell. No database server installation is required; workspace storage uses built-in SQLite, and schema replay uses an isolated temporary container for the selected database engine. See the [supported engines and runtime requirements](tools/local-erd/README.md#supported-schema-inputs).
 
 ## Validate a change
 

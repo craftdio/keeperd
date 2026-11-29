@@ -1,7 +1,7 @@
 const withDefault = true;
 
-const withDefaultExpr = `IFNULL(REPLACE(REPLACE(cols.column_default, '\\\\', ''), '"', 'ֿֿֿ\\"'), '')`;
-const withoutDefault = `""`;
+const withDefaultExpr = `COALESCE(JSON_QUOTE(cols.column_default), 'null')`;
+const withoutDefault = `'null'`;
 
 export const mariaDBQuery = `SET SESSION group_concat_max_len = 10000000;
 SELECT CAST(CONCAT(
@@ -69,10 +69,10 @@ SELECT CAST(CONCAT(
                          ',"scale":', IFNULL(cols.numeric_scale, 'null'), '}'), 'null'),
                ',"ordinal_position":', cols.ordinal_position,
                ',"nullable":', IF(cols.is_nullable = 'YES', 'true', 'false'),
-               ',"default":"', ${withDefault ? withDefaultExpr : withoutDefault},
-               '","collation":"', IFNULL(cols.collation_name, ''),
+               ',"default":', ${withDefault ? withDefaultExpr : withoutDefault},
+               ',"collation":"', IFNULL(cols.collation_name, ''),
                '","is_identity":', IF(cols.extra LIKE '%auto_increment%', 'true', 'false'),
-               ',"comment":"', REPLACE(REPLACE(IFNULL(cols.column_comment, ''), '"', '\\"'), '\\n', ' '), '"}')
+               ',"comment":', JSON_QUOTE(IFNULL(cols.column_comment, '')), '}')
     ) FROM (
         SELECT cols.table_schema,
                cols.table_name,
@@ -103,12 +103,13 @@ SELECT CAST(CONCAT(
                        AND index_name = idx.index_name
                        AND TABLE_NAME = idx.table_name
                        AND database_name = idx.table_schema), -1),
-               ',"column":"', idx.column_name,
+               ',"column":"', IFNULL(idx.column_name, ''),
                '","index_type":"', LOWER(idx.index_type),
-               '","cardinality":', idx.cardinality,
+               '","cardinality":', IFNULL(idx.cardinality, 0),
                ',"direction":"', (CASE WHEN idx.collation = 'D' THEN 'desc' ELSE 'asc' END),
                '","column_position":', idx.seq_in_index,
-               ',"unique":', IF(idx.non_unique = 1, 'false', 'true'), '}')
+               ',"unique":', IF(idx.non_unique = 1, 'false', 'true'),
+               ',"is_primary":', IF(idx.index_name = 'PRIMARY', 'true', 'false'), '}')
     ) FROM (
         SELECT indexes.table_schema,
                indexes.table_name,
@@ -130,7 +131,7 @@ SELECT CAST(CONCAT(
                ',"type":"', IFNULL(tbls.TABLE_TYPE, ''),
                '","engine":"', IFNULL(tbls.ENGINE, ''),
                '","collation":"', IFNULL(tbls.TABLE_COLLATION, ''),
-               '","comment":"', REPLACE(REPLACE(IFNULL(tbls.TABLE_COMMENT, ''), '"', '\\"'), '\\n', ' '), '"}')
+               '","comment":', JSON_QUOTE(IFNULL(tbls.TABLE_COMMENT, '')), '}')
     ) FROM (
         SELECT \`TABLE_SCHEMA\`,
                \`TABLE_NAME\`,

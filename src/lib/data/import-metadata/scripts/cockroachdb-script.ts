@@ -56,6 +56,7 @@ WITH fk_info AS (
                     pg_namespace AS n ON n.oid = cl.relnamespace
                 JOIN
                     pg_attribute AS af ON af.attnum = ANY(c.confkey) AND af.attrelid = c.confrelid
+                    AND array_position(c.conkey, a.attnum) = array_position(c.confkey, af.attnum)
                 JOIN
                     pg_class AS clf ON clf.oid = c.confrelid
                 JOIN
@@ -94,6 +95,7 @@ indexes_cols AS (
             am.amname                                                                   AS index_type,
             a.attname                                                                   AS col_name,
             (CASE WHEN i.indisunique = TRUE THEN 'true' ELSE 'false' END)               AS is_unique,
+            i.indisprimary                                                              AS is_primary,
             irel.reltuples                                                              AS cardinality,
             1 + Array_position(i.indkey, a.attnum)                                      AS column_position,
             CASE o.OPTION & 1 WHEN 1 THEN 'DESC' ELSE 'ASC' END                         AS direction
@@ -107,7 +109,7 @@ indexes_cols AS (
         WITH ORDINALITY AS o (option, ordinality)
         ON c.ordinality = o.ordinality JOIN pg_attribute AS a ON trel.oid = a.attrelid AND a.attnum = c.colnum
     WHERE tnsp.nspname NOT LIKE 'pg_%'
-    GROUP BY tnsp.nspname, trel.relname, irel.relname, am.amname, i.indisunique, i.indexrelid, irel.reltuples, a.attname, Array_position(i.indkey, a.attnum), o.OPTION, i.indpred
+    GROUP BY tnsp.nspname, trel.relname, irel.relname, am.amname, i.indisunique, i.indisprimary, i.indexrelid, irel.reltuples, a.attname, Array_position(i.indkey, a.attnum), o.OPTION, i.indpred
 ),
 cols AS (
     SELECT array_to_string(array_agg(CONCAT('{"schema":"', cols.table_schema::TEXT,
@@ -124,10 +126,10 @@ cols AS (
                                                     ELSE 'null'
                                                 END,
                                             ',"nullable":', CASE WHEN (cols.IS_NULLABLE = 'YES') THEN true ELSE false END::TEXT,
-                                            ',"default":"', COALESCE(replace(replace(cols.column_default::TEXT, '"', '\\"'), '\\x', '\\\\x'), ''),
-                                            '","collation":"', COALESCE(cols.COLLATION_NAME::TEXT, ''),
-                                            '","comment":"', COALESCE(replace(replace(dsc.description::TEXT, '"', '\\"'), '\\x', '\\\\x'), ''),
-                                            '","is_identity":', CASE 
+                                            ',"default":', COALESCE(to_json(cols.column_default::TEXT)::TEXT, 'null'),
+                                            ',"collation":"', COALESCE(cols.COLLATION_NAME::TEXT, ''),
+                                            '","comment":', COALESCE(to_json(dsc.description::TEXT)::TEXT, 'null'),
+                                            ',"is_identity":', CASE
                                                 WHEN cols.is_identity = 'YES' THEN 'true'
                                                 WHEN cols.column_default IS NOT NULL AND cols.column_default LIKE 'nextval(%' THEN 'true'
                                                 WHEN cols.column_default LIKE 'unique_rowid()%' THEN 'true'
@@ -140,6 +142,7 @@ cols AS (
     JOIN pg_catalog.pg_namespace n
         ON n.oid = c.relnamespace AND n.nspname = cols.table_schema
     LEFT JOIN pg_catalog.pg_description dsc ON dsc.objoid = c.oid
+                                        AND dsc.classoid = 'pg_class'::regclass
                                         AND dsc.objsubid = cols.ordinal_position
     WHERE cols.table_schema NOT IN ('information_schema', 'pg_catalog')${cockroachdbColFilter}
 ), indexes_metadata AS (
@@ -151,6 +154,7 @@ cols AS (
                                             '","cardinality":', COALESCE(cardinality::TEXT, '0'),
                                             ',"size":', COALESCE(index_size::TEXT, 'null'),
                                             ',"unique":', is_unique::TEXT,
+                                            ',"is_primary":', is_primary::TEXT,
                                             ',"column_position":', column_position::TEXT,
                                             ',"direction":"', LOWER(direction::TEXT),
                                             '"}')), ',') AS indexes_metadata
@@ -163,8 +167,8 @@ cols AS (
                                                 FROM pg_stat_user_tables s
                                                 WHERE tbls.TABLE_SCHEMA = s.schemaname AND tbls.TABLE_NAME = s.relname),
                                                 '0'), ', "type":"', tbls.TABLE_TYPE::TEXT, '",', '"engine":"",', '"collation":"",',
-                        '"comment":"', COALESCE(replace(replace(dsc.description::TEXT, '"', '\\"'), '\\x', '\\\\x'), ''),
-                        '"}'
+                        '"comment":', COALESCE(to_json(dsc.description::TEXT)::TEXT, '""'),
+                        '}'
                 )),
                 ',') AS tbls_metadata
         FROM information_schema.tables tbls
@@ -172,6 +176,7 @@ cols AS (
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                                             AND n.nspname = tbls.TABLE_SCHEMA
         LEFT JOIN pg_catalog.pg_description dsc ON dsc.objoid = c.oid
+                                                AND dsc.classoid = 'pg_class'::regclass
                                                 AND dsc.objsubid = 0
         WHERE tbls.TABLE_SCHEMA NOT IN ('information_schema', 'pg_catalog')${cockroachdbTableFilter}
 ), config AS (

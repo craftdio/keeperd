@@ -28,6 +28,9 @@ test(
             mkdirSync(bin);
             for (const file of [
                 'sync.mjs',
+                'database-replay.mjs',
+                'metadata-normalize.mjs',
+                'metadata-queries.mjs',
                 'alembic-replay.mjs',
                 'airflow-replay.mjs',
                 'atomic-publish.mjs',
@@ -35,6 +38,7 @@ test(
                 'cli-command.mjs',
                 'local-source.mjs',
                 'schema-replay.mjs',
+                'database-engines.js',
                 'sync-errors.mjs',
                 'git-credentials.mjs',
                 'state-paths.mjs',
@@ -125,6 +129,7 @@ test(
             assert.equal(original.diagram.id, 'debut-main');
             assert.deepEqual(original.schemaSource, {
                 kind: 'atlas-schema',
+                databaseType: 'postgresql',
                 label: 'Atlas 선언 스키마',
                 path: 'db/schema/*.sql',
                 files: 1,

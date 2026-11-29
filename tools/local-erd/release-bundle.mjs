@@ -39,10 +39,16 @@ const requiredRuntimeTools = [
     'stop.mjs',
     'stop-control.mjs',
     'open-browser.mjs',
+    'database-engines.js',
+    'database-replay.mjs',
+    'metadata-normalize.mjs',
+    'metadata-queries.mjs',
 ];
 
 const isRuntimeTool = (name) =>
-    /\.(?:html|mjs|js|sql)$/.test(name) && !/\.test\.(?:mjs|js)$/.test(name);
+    /\.(?:html|mjs|js|sql)$/.test(name) &&
+    !/\.test\.(?:mjs|js)$/.test(name) &&
+    name !== 'generate-metadata-queries.mjs';
 
 const tarBlockSize = 512;
 

@@ -2,7 +2,7 @@ import { DatabaseEdition } from '@/lib/domain/database-edition';
 
 const withDefault = true;
 
-const withDefaultExpr = `'"' + STRING_ESCAPE(COALESCE(REPLACE(CAST(cols.COLUMN_DEFAULT AS NVARCHAR(MAX)), '"', '\\"'), ''), 'json') + '"'`;
+const withDefaultExpr = `'"' + STRING_ESCAPE(COALESCE(CAST(cols.COLUMN_DEFAULT AS NVARCHAR(MAX)), ''), 'json') + '"'`;
 const withoutDefault = `'""'`;
 
 const sqlServerQuery = `${`/* SQL Server 2017 and above edition (14.0, 15.0, 16.0, 17.0)*/`}
@@ -115,6 +115,7 @@ indexes AS (
                         '", "column": "' + STRING_ESCAPE(COALESCE(REPLACE(c.name, '"', ''), ''), 'json') +
                         '", "index_type": "' + STRING_ESCAPE(LOWER(i.type_desc), 'json') +
                         '", "unique": ' + CASE WHEN i.is_unique = 1 THEN 'true' ELSE 'false' END +
+                        ', "is_primary": ' + CASE WHEN i.is_primary_key = 1 THEN 'true' ELSE 'false' END +
                         ', "direction": "' + CASE WHEN ic.is_descending_key = 1 THEN 'desc' ELSE 'asc' END +
                         '", "column_position": ' + CAST(ic.key_ordinal AS nvarchar(max)) + N'}'
                     ) COLLATE DATABASE_DEFAULT
@@ -332,6 +333,7 @@ indexes AS (
                         '", "column": "' + STRING_ESCAPE(COALESCE(REPLACE(c.name, '"', ''), ''), 'json') +
                         '", "index_type": "' + STRING_ESCAPE(LOWER(i.type_desc), 'json') +
                         '", "unique": ' + CASE WHEN i.is_unique = 1 THEN 'true' ELSE 'false' END +
+                        ', "is_primary": ' + CASE WHEN i.is_primary_key = 1 THEN 'true' ELSE 'false' END +
                         ', "direction": "' + CASE WHEN ic.is_descending_key = 1 THEN 'desc' ELSE 'asc' END +
                         '", "column_position": ' + CAST(ic.key_ordinal AS nvarchar(max)) + N'}'
                     ) COLLATE DATABASE_DEFAULT

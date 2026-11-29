@@ -8,9 +8,8 @@ import {
     writeFileSync,
     rmSync,
 } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
     diagramKey,
     repositoryKey,
@@ -47,9 +46,12 @@ import {
 } from './alembic-replay.mjs';
 import { airflowDockerArguments } from './airflow-replay.mjs';
 import { classifyGitError, SyncEnvironmentError } from './sync-errors.mjs';
+import {
+    createDatabaseRuntime,
+    resolveDatabaseType,
+} from './database-replay.mjs';
 
 async function sync(state) {
-    const root = path.dirname(fileURLToPath(import.meta.url));
     const configFile = path.join(state, 'config.json');
     if (!existsSync(configFile))
         throw new Error(
@@ -122,10 +124,21 @@ async function sync(state) {
             if (cmd === 'git') throw classifyGitError(error, args);
             if (
                 cmd === 'docker' &&
+                args[0] === 'network' &&
+                args[1] === 'create' &&
+                /all predefined address pools/i.test(`${error.stderr ?? ''}`)
+            )
+                throw new SyncEnvironmentError(
+                    'DATABASE_NETWORK_UNAVAILABLE',
+                    'Oracle 전용 내부망을 만들 Docker 주소 풀이 부족합니다. 기존 망과 겹치지 않는 사설 /24~ /30 범위를 KEEPERD_ORACLE_SUBNET으로 지정해 서버를 시작하세요.',
+                    { cause: error }
+                );
+            if (
+                cmd === 'docker' &&
                 (/cannot connect to the docker daemon|is the docker daemon running|command not found|all predefined address pools|network .* not found/i.test(
                     `${error.stderr ?? ''} ${error.message ?? ''}`
                 ) ||
-                    args[0] === 'network')
+                    (args[0] === 'network' && args[1] === 'create'))
             )
                 throw new SyncEnvironmentError(
                     'DOCKER_UNAVAILABLE',
@@ -153,7 +166,13 @@ async function sync(state) {
     };
     const git = (...args) => run('git', ['-C', repo, ...args]);
     const id = (s) => createHash('sha256').update(s).digest('hex').slice(0, 24);
-    const container = `debut-erd-extract-${process.pid}`;
+    let container;
+    let runtime;
+    const runtimes = [];
+    const requestedDatabase = process.argv
+        .find((arg) => arg.startsWith('--database='))
+        ?.slice(11);
+    if (requestedDatabase) resolveDatabaseType({}, requestedDatabase);
     const now = new Date().toISOString();
     const epoch = Date.parse(now);
     mkdirSync(data, { recursive: true });
@@ -290,39 +309,18 @@ async function sync(state) {
         ])
     );
     const snapshots = [];
-    let started = false;
+    // Validate every branch's engine before allocating any container.
+    const engineTypes = new Map(
+        branches.map((branch) => [
+            branch,
+            resolveDatabaseType(
+                (captures?.get(branch) ?? remoteInputs.get(branch))
+                    .schemaSource,
+                requestedDatabase
+            ),
+        ])
+    );
     try {
-        run('docker', [
-            'run',
-            '-d',
-            '--rm',
-            '--name',
-            container,
-            '--network',
-            'none',
-            '--memory=512m',
-            '--cpus=1',
-            '--pids-limit=128',
-            '-e',
-            'POSTGRES_HOST_AUTH_METHOD=trust',
-            'postgres:17-alpine',
-        ]);
-        started = true;
-        for (let i = 0; ; i++) {
-            try {
-                run('docker', [
-                    'exec',
-                    container,
-                    'pg_isready',
-                    '-U',
-                    'postgres',
-                ]);
-                break;
-            } catch {
-                if (i === 59) throw new Error('PostgreSQL 시작 시간 초과');
-                await new Promise((r) => setTimeout(r, 1000));
-            }
-        }
         let alembicImageReady = false;
         const ensureAlembicImage = (profile) => {
             if (alembicImageReady) return;
@@ -475,24 +473,7 @@ async function sync(state) {
                     `${schemaSource.label} 재현 중 · ${index + 1}/${schemaSource.files.length}`
                 );
                 try {
-                    run(
-                        'docker',
-                        [
-                            'exec',
-                            '-i',
-                            container,
-                            'psql',
-                            '-X',
-                            '-q',
-                            '-v',
-                            'ON_ERROR_STOP=1',
-                            '-U',
-                            'postgres',
-                            '-d',
-                            database,
-                        ],
-                        replayInput.files.get(file)
-                    );
+                    runtime.execute(database, replayInput.files.get(file));
                 } catch (error) {
                     throw new SchemaReplayError(
                         'SCHEMA_REPLAY_FAILED',
@@ -528,39 +509,23 @@ async function sync(state) {
             const replayInput = input ?? remoteInputs.get(branch);
             const schemaSource = replayInput.schemaSource;
             const files = schemaSource.files;
-            run('docker', [
-                'exec',
-                container,
-                'createdb',
-                '-U',
-                'postgres',
-                key,
-            ]);
-            replayDatabase(key, replayInput, (detail) =>
+            const databaseType = engineTypes.get(branch);
+            container = `keeperd-sync-${process.pid}-${randomUUID().slice(0, 8)}`;
+            runtime = createDatabaseRuntime({ databaseType, container, run });
+            runtimes.push(runtime);
+            await runtime.start();
+            // Keep names portable and independent of branch spelling.
+            const database =
+                databaseType === 'postgresql'
+                    ? key
+                    : `keeperd_${id(key).slice(0, 16)}`;
+            runtime.createDatabase(database);
+            replayDatabase(database, replayInput, (detail) =>
                 console.log(
                     `PROGRESS ${Math.round(10 + (80 * branchIndex) / branches.length)} ${branch} ${detail}`
                 )
             );
-            const raw = JSON.parse(
-                run(
-                    'docker',
-                    [
-                        'exec',
-                        '-i',
-                        container,
-                        'psql',
-                        '-X',
-                        '-qAt',
-                        '-v',
-                        'ON_ERROR_STOP=1',
-                        '-U',
-                        'postgres',
-                        '-d',
-                        key,
-                    ],
-                    readFileSync(path.join(root, 'introspect.sql'), 'utf8')
-                )
-            );
+            const raw = runtime.introspect(database);
             const comparisonBase = comparisonBases.get(branch);
             let baseDiagram = null;
             let comparison = comparisonBase
@@ -582,39 +547,17 @@ async function sync(state) {
                               schemaSource.id
                           )
                         : remoteCapture(comparisonBase.commit, schemaSource.id);
-                    const baseDatabase = `${key}_base`;
-                    run('docker', [
-                        'exec',
-                        container,
-                        'createdb',
-                        '-U',
-                        'postgres',
-                        baseDatabase,
-                    ]);
+                    if (
+                        resolveDatabaseType(
+                            baseInput.schemaSource,
+                            requestedDatabase
+                        ) !== databaseType
+                    )
+                        throw new Error('Comparison database engine changed');
+                    const baseDatabase = `${database}_base`;
+                    runtime.createDatabase(baseDatabase);
                     replayDatabase(baseDatabase, baseInput);
-                    const baseRaw = JSON.parse(
-                        run(
-                            'docker',
-                            [
-                                'exec',
-                                '-i',
-                                container,
-                                'psql',
-                                '-X',
-                                '-qAt',
-                                '-v',
-                                'ON_ERROR_STOP=1',
-                                '-U',
-                                'postgres',
-                                '-d',
-                                baseDatabase,
-                            ],
-                            readFileSync(
-                                path.join(root, 'introspect.sql'),
-                                'utf8'
-                            )
-                        )
-                    );
+                    const baseRaw = runtime.introspect(baseDatabase);
                     baseDiagram = {
                         tables: baseRaw.tables.map((table) => ({
                             schema: table.schema,
@@ -785,7 +728,7 @@ async function sync(state) {
             const diagram = {
                 id: `debut-${key}`,
                 name: `${repositorySlug(repositoryUrl)} · ${branch}${input ? ` · 로컬 ${localMode === 'worktree' ? '작업 중' : '커밋'}` : ''}`,
-                databaseType: 'postgresql',
+                databaseType,
                 createdAt: now,
                 updatedAt: now,
                 tables,
@@ -817,7 +760,10 @@ async function sync(state) {
                 repositoryUrl,
                 branch,
                 diagram,
-                revision: input ? `${sha}:${input.fingerprint}` : sha,
+                revision: `${input ? `${sha}:${input.fingerprint}` : sha}${databaseType === 'postgresql' ? '' : `:${databaseType}`}`,
+                ...(requestedDatabase
+                    ? { databaseSelection: requestedDatabase }
+                    : {}),
                 ...(input ? { source: input.source } : {}),
                 schemaAdditions: {
                     ...schemaAdditions,
@@ -828,6 +774,7 @@ async function sync(state) {
                     : {}),
                 schemaSource: {
                     kind: schemaSource.kind,
+                    databaseType,
                     label: schemaSource.label,
                     path: schemaSource.path,
                     files: files.length,
@@ -843,6 +790,7 @@ async function sync(state) {
                 tables: tables.length,
                 relationships: relationships.length,
             });
+            runtime.stop();
             console.log(
                 `${branch}: ${sha.slice(0, 8)}, ${tables.length} tables, ${relationships.length} relationships, ${schemaSource.label} ${files.length} files`
             );
@@ -871,13 +819,31 @@ async function sync(state) {
             },
         ]);
     } finally {
-        if (started)
+        for (const runtime of runtimes)
             try {
-                run('docker', ['stop', container]);
+                runtime.stop();
             } catch {
-                /* Preserve the original sync failure. */
+                // Preserve the original failure, and make cleanup failure visible.
+                console.error(`임시 DB 정리 확인 필요: ${runtime.container}`);
             }
     }
+}
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log(`KeepERD schema Sync
+
+Usage: keeperd sync --branch=BRANCH [--repository=GITHUB_URL | --local=LOCAL_ID]
+
+Options:
+  --database=ENGINE       Choose postgresql (default), mysql, mariadb, sqlite,
+                          sql_server, cockroachdb, oracle, or clickhouse.
+                          Static Atlas engine settings are detected automatically.
+  --schema-source=ID      Choose a discovered schema input.
+  --worktree              Include working changes from the current local branch.
+  --offline               Reuse cached remote Git refs.
+  -h, --help              Show this help.
+
+Configured Flyway, Alembic and Airflow runners require PostgreSQL.`);
+    process.exit(0);
 }
 const state = stateDirectory();
 let stateLock;

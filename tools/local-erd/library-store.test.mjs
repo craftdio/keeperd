@@ -145,6 +145,7 @@ test('serves the management page without GitHub auth and protects deletion APIs'
         'local-branches.mjs',
         'local-branches-worker.mjs',
         'schema-replay.mjs',
+        'database-engines.js',
         'sync-errors.mjs',
         'git-credentials.mjs',
         'memory-cache.mjs',

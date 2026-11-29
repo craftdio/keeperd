@@ -236,6 +236,7 @@ try {
     assert.equal((await readTable()).value.x, 10);
 
     for (const file of [
+        'database-engines.js',
         'layout-package.js',
         'layout-table-picker.js',
         'workspace-selection.js',

@@ -130,7 +130,7 @@ test('does not silently fall back from dynamic, invalid or unsupported Atlas inp
         'env "dev" { src = "file:///etc/schema.sql" }',
         'env "dev" { src = "file://missing.sql" }',
         'env "dev" { src = "file://schema.hcl" }',
-        'env "dev" { src = "file://db/schema" dev = "docker://mysql/8/dev" }',
+        'env "dev" { src = "file://db/schema" dev = "docker://unsupported/8/dev" }',
     ])
         assert.throws(
             () =>

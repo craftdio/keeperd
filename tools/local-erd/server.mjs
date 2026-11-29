@@ -1,3 +1,4 @@
+import { databaseEngines } from './database-engines.js';
 import { assertNodeRuntime } from './node-runtime.mjs';
 assertNodeRuntime();
 import { createServer } from 'node:http';
@@ -178,7 +179,8 @@ function startSync(
     primaryUrl,
     local,
     mode = 'commit',
-    schemaSelection
+    schemaSelection,
+    databaseType
 ) {
     if (job.status === 'running') return;
     job = {
@@ -200,6 +202,7 @@ function startSync(
             `--branch=${branch}`,
             `--repository=${repositoryUrl}`,
             ...(schemaSelection ? [`--schema-source=${schemaSelection}`] : []),
+            ...(databaseType ? [`--database=${databaseType}`] : []),
             ...(local
                 ? [
                       `--local=${local.id}`,
@@ -946,13 +949,27 @@ const server = createServer(async (req, res) => {
                         );
                         return;
                     }
+                    const databaseType = url.searchParams.get('database');
+                    if (
+                        databaseType &&
+                        !Object.hasOwn(databaseEngines, databaseType)
+                    ) {
+                        rejectJson(
+                            res,
+                            400,
+                            'DATABASE_TYPE_INVALID',
+                            '지원하는 DB 종류를 선택하세요.'
+                        );
+                        return;
+                    }
                     startSync(
                         branch,
                         repositoryUrl,
                         primaryRepository(config),
                         local,
                         mode,
-                        schemaSelection
+                        schemaSelection,
+                        databaseType
                     );
                 } catch (error) {
                     res.writeHead(400, {
@@ -981,6 +998,7 @@ const server = createServer(async (req, res) => {
         if (
             [
                 '/sync-ui.js',
+                '/database-engines.js',
                 '/home.js',
                 '/picker.js',
                 '/schema-diff.js',

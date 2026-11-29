@@ -10,8 +10,8 @@ export const getMySQLQuery = (
 
     const withDefault = true;
 
-    const withDefaultExpr = `IFNULL(REPLACE(REPLACE(cols.column_default, '\\\\', ''), '"', 'ֿֿֿ\\"'), '')`;
-    const withoutDefault = `""`;
+    const withDefaultExpr = `COALESCE(JSON_QUOTE(cols.column_default), 'null')`;
+    const withoutDefault = `'null'`;
 
     const newMySQLQuery = `WITH fk_info as (
 (SELECT (@fk_info:=NULL),
@@ -91,11 +91,11 @@ export const getMySQLQuery = (
                     END,
                 ',"ordinal_position":', cols.ordinal_position,
                 ',"nullable":', IF(cols.is_nullable = 'YES', 'true', 'false'),
-                ',"default":"', ${withDefault ? withDefaultExpr : withoutDefault},
-                '","collation":"', IFNULL(cols.collation_name, ''),
+                ',"default":', ${withDefault ? withDefaultExpr : withoutDefault},
+                ',"collation":"', IFNULL(cols.collation_name, ''),
                 '","is_identity":', IF(cols.extra LIKE '%auto_increment%', 'true', 'false'),
-                ',"comment":"', REPLACE(REPLACE(IFNULL(cols.column_comment, ''), '"', '\\\\"'), '\\n', ' '),
-                '"}'
+                ',"comment":', JSON_QUOTE(IFNULL(cols.column_comment, '')),
+                '}'
             )))))
 ), indexes as (
   (SELECT (@indexes:=NULL),
@@ -114,12 +114,13 @@ export const getMySQLQuery = (
                                                                            AND index_name = indexes.index_name
                                                                            AND TABLE_NAME = indexes.table_name
                                                                            AND database_name = indexes.table_schema),
-                                                                  ',"column":"', indexes.column_name,
+                                                                  ',"column":"', IFNULL(indexes.column_name, ''),
                                                       '","index_type":"', LOWER(indexes.index_type),
-                                                      '","cardinality":', indexes.cardinality,
+                                                      '","cardinality":', IFNULL(indexes.cardinality, 0),
                                                       ',"direction":"', (CASE WHEN indexes.collation = 'D' THEN 'desc' ELSE 'asc' END),
                                                       '","column_position":', indexes.seq_in_index,
-                                                      ',"unique":', IF(indexes.non_unique = 1, 'false', 'true'), '}')))))
+                                                      ',"unique":', IF(indexes.non_unique = 1, 'false', 'true'),
+                                                      ',"is_primary":', IF(indexes.index_name = 'PRIMARY', 'true', 'false'), '}')))))
 ), tbls as
 (
   (SELECT (@tbls:=NULL),
@@ -133,7 +134,7 @@ export const getMySQLQuery = (
                                              ', "type":"', IFNULL(\`TABLE_TYPE\`, ''), '",',
                                              '"engine":"', IFNULL(\`ENGINE\`, ''), '",',
                                              '"collation":"', IFNULL(\`TABLE_COLLATION\`, ''), '",',
-                                             '"comment":"', REPLACE(REPLACE(IFNULL(\`TABLE_COMMENT\`, ''), '"', '\\\\"'), '\\\\n', ' '), '"}')))))
+                                             '"comment":', JSON_QUOTE(IFNULL(\`TABLE_COMMENT\`, '')), '}')))))
 ), views as (
 (SELECT (@views:=NULL),
               (SELECT (0)
@@ -220,9 +221,9 @@ export const getMySQLQuery = (
                          ',"scale":', IFNULL(cols.numeric_scale, 'null'), '}'), 'null'),
                ',"ordinal_position":', cols.ordinal_position,
                ',"nullable":', IF(cols.is_nullable = 'YES', 'true', 'false'),
-               ',"default":"', ${withDefault ? withDefaultExpr : withoutDefault},
-               '","collation":"', IFNULL(cols.collation_name, ''),
-               '","comment":"', REPLACE(REPLACE(IFNULL(cols.column_comment, ''), '"', '\\"'), '\\n', ' '), '"}')
+               ',"default":', ${withDefault ? withDefaultExpr : withoutDefault},
+               ',"collation":"', IFNULL(cols.collation_name, ''),
+               '","comment":', JSON_QUOTE(IFNULL(cols.column_comment, '')), '}')
     ) FROM (
         SELECT cols.table_schema,
                cols.table_name,
@@ -252,12 +253,13 @@ export const getMySQLQuery = (
                        AND index_name = idx.index_name
                        AND TABLE_NAME = idx.table_name
                        AND database_name = idx.table_schema), -1),
-               ',"column":"', idx.column_name,
+               ',"column":"', IFNULL(idx.column_name, ''),
                '","index_type":"', LOWER(idx.index_type),
-               '","cardinality":', idx.cardinality,
+               '","cardinality":', IFNULL(idx.cardinality, 0),
                ',"direction":"', (CASE WHEN idx.collation = 'D' THEN 'desc' ELSE 'asc' END),
                '","column_position":', idx.seq_in_index,
-               ',"unique":', IF(idx.non_unique = 1, 'false', 'true'), '}')
+               ',"unique":', IF(idx.non_unique = 1, 'false', 'true'),
+               ',"is_primary":', IF(idx.index_name = 'PRIMARY', 'true', 'false'), '}')
     ) FROM (
         SELECT indexes.table_schema,
                indexes.table_name,
@@ -279,7 +281,7 @@ export const getMySQLQuery = (
                ',"type":"', IFNULL(tbls.TABLE_TYPE, ''),
                '","engine":"', IFNULL(tbls.ENGINE, ''),
                '","collation":"', IFNULL(tbls.TABLE_COLLATION, ''),
-               '","comment":"', REPLACE(REPLACE(IFNULL(tbls.TABLE_COMMENT, ''), '"', '\\\\"'), '\\\\n', ' '), '"}')
+               '","comment":', JSON_QUOTE(IFNULL(tbls.TABLE_COMMENT, '')), '}')
     ) FROM (
         SELECT \`TABLE_SCHEMA\`,
                \`TABLE_NAME\`,

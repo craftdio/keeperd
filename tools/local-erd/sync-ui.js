@@ -1,3 +1,4 @@
+import { databaseEngines } from './database-engines.js';
 import {
     canonicalRepository,
     summarizeSchemaDifference,
@@ -31,7 +32,15 @@ style.textContent +=
 const toolbar = document.createElement('div');
 toolbar.id = 'erd-sync';
 const home = location.pathname === '/';
-toolbar.innerHTML = `${home ? '' : '<select id="erd-sync-source" aria-label="Sync 기준"><option value="remote">GitHub 원격</option><option value="local">로컬 Git</option></select>'}<select id="erd-branch" aria-label="열거나 동기화할 GitHub 브랜치" disabled><option>브랜치 불러오는 중…</option></select><button id="erd-branch-refresh" type="button" aria-label="브랜치 목록 새로고침" title="선택한 저장소의 브랜치 목록 새로고침" disabled>${icon}</button><button id="erd-sync-action" type="button" title="GitHub 최신 스키마로 갱신" aria-label="GitHub 최신 상태로 Sync" disabled>${icon}<span>GitHub 최신 상태로 Sync</span></button>${home ? `<button id="erd-open" type="button" disabled><span>이 브랜치로 ERD 열기</span>${arrow}</button>` : '<button id="erd-layout-action" type="button" disabled>작업 데이터 공유</button>'}<div id="erd-info"><button id="erd-info-button" type="button" aria-label="현재 Sync 정보" aria-describedby="erd-info-tooltip" aria-expanded="false">${infoIcon}</button><div id="erd-info-tooltip" role="tooltip"><strong>${home ? '현재 선택 정보' : '현재 ERD 정보'}</strong><small id="erd-worktree-status" role="status" hidden></small><small id="erd-branch-status" role="status"></small><small id="erd-schema-status" role="status"></small><small id="erd-input-status" role="status"></small></div></div>`;
+toolbar.innerHTML = `${home ? '' : '<select id="erd-sync-source" aria-label="Sync 기준"><option value="remote">GitHub 원격</option><option value="local">로컬 Git</option></select>'}<select id="erd-branch" aria-label="열거나 동기화할 GitHub 브랜치" disabled><option>브랜치 불러오는 중…</option></select><select id="erd-database" disabled aria-label="스키마 DB 종류" title="Atlas 설정에서 DB를 감지합니다. 설정이 없으면 기본 PostgreSQL이며 직접 선택할 수 있습니다."><option value="">DB 자동 감지</option>${Object.entries(
+    databaseEngines
+)
+    .map(([value, name]) => `<option value="${value}">${name}</option>`)
+    .join(
+        ''
+    )}</select><button id="erd-branch-refresh" type="button" aria-label="브랜치 목록 새로고침" title="선택한 저장소의 브랜치 목록 새로고침" disabled>${icon}</button><button id="erd-sync-action" type="button" title="GitHub 최신 스키마로 갱신" aria-label="GitHub 최신 상태로 Sync" disabled>${icon}<span>GitHub 최신 상태로 Sync</span></button>${home ? `<button id="erd-open" type="button" disabled><span>이 브랜치로 ERD 열기</span>${arrow}</button>` : '<button id="erd-layout-action" type="button" disabled>작업 데이터 공유</button>'}<div id="erd-info"><button id="erd-info-button" type="button" aria-label="현재 Sync 정보" aria-describedby="erd-info-tooltip" aria-expanded="false">${infoIcon}</button><div id="erd-info-tooltip" role="tooltip"><strong>${home ? '현재 선택 정보' : '현재 ERD 정보'}</strong><small id="erd-worktree-status" role="status" hidden></small><small id="erd-branch-status" role="status"></small><small id="erd-schema-status" role="status"></small><small id="erd-input-status" role="status"></small></div></div>`;
+style.textContent +=
+    '#erd-database{max-width:155px;padding:9px 10px;background:#172131;color:#e2e8f0;border:1px solid #364152;border-radius:9px;font:inherit}#erd-database:focus-visible{outline:2px solid #a5b4fc;outline-offset:3px}';
 const panel = document.createElement('div');
 panel.id = 'erd-sync-panel';
 panel.innerHTML =
@@ -279,6 +288,13 @@ const syncButton = toolbar.querySelector('#erd-sync-action'),
     progress = panel.querySelector('progress'),
     close = panel.querySelector('button');
 const select = toolbar.querySelector('#erd-branch');
+const databaseSelect = toolbar.querySelector('#erd-database');
+const databasePreferences = new Map();
+const databasePreferenceKey = () =>
+    `keeperd-database:${repositoryUrl}:${localId}`;
+databaseSelect.onchange = () => {
+    databasePreferences.set(databasePreferenceKey(), databaseSelect.value);
+};
 const sourceBasis = toolbar.querySelector('#erd-sync-source');
 const layoutButton = toolbar.querySelector('#erd-layout-action');
 const refresh = toolbar.querySelector('#erd-branch-refresh');
@@ -1093,12 +1109,15 @@ function refreshActions() {
         selectionSummary.textContent =
             '로컬 저장소를 선택하면 커밋·원격 반영 상태·스키마 비교 기준을 확인할 수 있습니다.';
     syncButton.disabled = active || !loaded || Boolean(schemaBlocked);
+    databaseSelect.disabled = active || !loaded;
     const snapshot = loaded ? selectedSnapshot() : undefined;
+    if (!databasePreferences.has(databasePreferenceKey()))
+        databaseSelect.value = snapshot?.databaseSelection ?? '';
     inputStatus.hidden = !snapshot?.schemaSource && !schemaBlocked;
     inputStatus.textContent = schemaBlocked
         ? schemaBlocked
         : snapshot?.schemaSource
-          ? `스키마 입력 · ${snapshot.schemaSource.label} · ${snapshot.schemaSource.path} · ${snapshot.schemaSource.files}개`
+          ? `스키마 입력 · ${snapshot.schemaSource.label} · ${snapshot.schemaSource.path} · ${snapshot.schemaSource.files}개 · ${databaseEngines[snapshot.diagram?.databaseType] ?? 'PostgreSQL'}`
           : '';
     if (!openButton) return;
     openButton.disabled = active || !loaded;
@@ -1361,6 +1380,7 @@ async function synchronize(
 ) {
     if (active) return;
     busy();
+    databaseSelect.disabled = true;
     message.textContent = opening
         ? '저장된 ERD가 없어 스키마를 생성하는 중…'
         : '편집 내용을 저장하고 동기화를 준비하는 중…';
@@ -1369,7 +1389,7 @@ async function synchronize(
     await new Promise((resolve) => setTimeout(resolve, 1000));
     try {
         const r = await fetch(
-            `/api/sync?branch=${encodeURIComponent(select.value)}&repository=${encodeURIComponent(repositoryUrl)}${localId ? `&local=${encodeURIComponent(localId)}&mode=commit` : ''}${schemaSelection ? `&schema-source=${encodeURIComponent(schemaSelection)}` : ''}`,
+            `/api/sync?branch=${encodeURIComponent(select.value)}&repository=${encodeURIComponent(repositoryUrl)}${databaseSelect.value ? `&database=${encodeURIComponent(databaseSelect.value)}` : ''}${localId ? `&local=${encodeURIComponent(localId)}&mode=commit` : ''}${schemaSelection ? `&schema-source=${encodeURIComponent(schemaSelection)}` : ''}`,
             {
                 method: 'POST',
                 headers: { 'X-Local-ERD': 'sync' },
@@ -1422,6 +1442,10 @@ window.addEventListener('local-erd-repository', (event) => {
     repositoryUrl = event.detail.repositoryUrl;
     primaryUrl = event.detail.primaryUrl;
     localId = event.detail.localId ?? '';
+    const storedDatabase = databasePreferences.get(databasePreferenceKey());
+    databaseSelect.value = Object.hasOwn(databaseEngines, storedDatabase ?? '')
+        ? storedDatabase
+        : '';
     localBranchDetails = [];
     if (home) showWorktree(localId, '현재 선택 worktree');
     updateSyncAction();

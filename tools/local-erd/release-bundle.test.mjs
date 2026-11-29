@@ -72,6 +72,17 @@ function fixture(version = '0.1.0') {
     write('tools/local-erd/open-browser.mjs', 'runtime browser opener');
     write('tools/local-erd/schema-diff.js', 'runtime diff');
     write('tools/local-erd/introspect.sql', 'select 1;');
+    for (const name of [
+        'database-engines.js',
+        'database-replay.mjs',
+        'metadata-normalize.mjs',
+        'metadata-queries.mjs',
+    ])
+        write(`tools/local-erd/${name}`, `// runtime ${name}`);
+    write(
+        'tools/local-erd/generate-metadata-queries.mjs',
+        '// development generator'
+    );
     write(
         'tools/local-erd/index.html',
         '<!doctype html><title>KeepERD</title>'
@@ -144,6 +155,10 @@ test('creates a portable runtime archive with a source-controlled version and ch
             'tools/local-erd/open-browser.mjs',
             'tools/local-erd/schema-diff.js',
             'tools/local-erd/introspect.sql',
+            'tools/local-erd/database-engines.js',
+            'tools/local-erd/database-replay.mjs',
+            'tools/local-erd/metadata-normalize.mjs',
+            'tools/local-erd/metadata-queries.mjs',
             'tools/local-erd/index.html',
             'tools/local-erd/library.html',
             'package.json',
@@ -153,6 +168,15 @@ test('creates a portable runtime archive with a source-controlled version and ch
             'NOTICE',
         ])
             assert.ok(existsSync(path.join(bundle, file)), file);
+        assert.equal(
+            existsSync(
+                path.join(
+                    bundle,
+                    'tools/local-erd/generate-metadata-queries.mjs'
+                )
+            ),
+            false
+        );
         assert.equal(
             JSON.parse(
                 readFileSync(

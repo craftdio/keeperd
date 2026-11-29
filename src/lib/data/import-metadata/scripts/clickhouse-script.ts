@@ -7,7 +7,7 @@ cols AS (
                ',"ordinal_position":', toString(col_tuple.4),
                ',"type":"', col_tuple.5, '"',
                ',"nullable":"', if(col_tuple.6 = 'NULLABLE', 'true', 'false'), '"',
-               ',"default":"', col_tuple.7, '"',
+               ',"default":', toJSONString(col_tuple.7),
                ',"comment":', if(col_tuple.8 = '', '""', toString(toJSONString(col_tuple.8))), '}'),
         groupArray((
             col.database,
@@ -15,7 +15,7 @@ cols AS (
             col.name,
             col.position,
             col.type,
-            null as default_kind,
+            if(startsWith(col.type, 'Nullable('), 'NULLABLE', '') as default_kind,
             col.default_expression,
             col.comment
         ))
@@ -72,10 +72,10 @@ tbls AS (
     -- GROUP BY tbl.database, tbl.name, tbl.total_rows, tbl.type, tbl.engine, tbl.comment, ts.size
 ),
 indexes AS (
-    SELECT arrayStringConcat(arrayMap((db, tbl, name) ->
-        concat('{"schema":"', db, '"',
-               ',"table":"', tbl, '"',
-               ',"name":"', name, '"',
+    SELECT arrayStringConcat(arrayMap(idx_tuple ->
+        concat('{"schema":"', idx_tuple.1, '"',
+               ',"table":"', idx_tuple.2, '"',
+               ',"name":"', idx_tuple.3, '"',
                ',"index_type":"",',
                '"cardinality":"",',
                '"size":"",',
@@ -87,11 +87,11 @@ indexes AS (
             AND lower(idx.table) NOT LIKE '.inner_id.%'
 ),
 views AS (
-    SELECT arrayStringConcat(arrayMap((db, name, definition) ->
-        concat('{"schema":"', db, '"',
-               ',"view_name":"', name, '"',
+    SELECT arrayStringConcat(arrayMap(view_tuple ->
+        concat('{"schema":"', view_tuple.1, '"',
+               ',"view_name":"', view_tuple.2, '"',
                ',"view_definition":"',
-               base64Encode(replaceAll(replaceAll(definition, '\\\\', '\\\\\\\\'), '"', '\\\\"')), '"}'),
+               base64Encode(replaceAll(replaceAll(view_tuple.3, '\\\\', '\\\\\\\\'), '"', '\\\\"')), '"}'),
         groupArray((vw.database, vw.name, vw.create_table_query))
     ), ',') AS views_metadata
     FROM system.tables AS vw

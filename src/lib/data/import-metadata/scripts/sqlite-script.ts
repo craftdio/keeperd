@@ -3,7 +3,7 @@ import { DatabaseClient } from '@/lib/domain/database-clients';
 
 const withExtras = true;
 
-const withDefault = `COALESCE(REPLACE(p.dflt_value, '"', '\\"'), '')`;
+const withDefault = `p.dflt_value`;
 const withoutDefault = `null`;
 
 const sqliteQuery = `${`/* Standard SQLite */`}
@@ -15,10 +15,10 @@ WITH fk_info AS (
               'table', m.name,
               'column', fk."from",
               'foreign_key_name',
-                  'fk_' || m.name || '_' || fk."from" || '_' || fk."table" || '_' || fk."to",  -- Generated foreign key name
+                  'fk_' || m.name || '_' || fk.id,  -- Generated foreign key name
               'reference_schema', '', -- SQLite does not have schemas
               'reference_table', fk."table",
-              'reference_column', fk."to",
+              'reference_column', COALESCE(fk."to", (SELECT name FROM pragma_table_info(fk."table") WHERE pk = fk.seq + 1)),
               'fk_def',
                   'FOREIGN KEY (' || fk."from" || ') REFERENCES ' || fk."table" || '(' || fk."to" || ')' ||
                   ' ON UPDATE ' || fk.on_update || ' ON DELETE ' || fk.on_delete
@@ -68,6 +68,7 @@ WITH fk_info AS (
               'cardinality', null,  -- SQLite does not provide cardinality
               'size', null,  -- SQLite does not provide index size
               'unique', (CASE WHEN idx."unique" = 1 THEN true ELSE false END),
+              'is_primary', (CASE WHEN idx.origin = 'pk' THEN true ELSE false END),
               'direction', '',  -- SQLite does not provide direction info
               'column_position', ic.seqno + 1  -- Adding 1 to convert from zero-based to one-based index
           )
@@ -164,18 +165,15 @@ WITH fk_info AS (
       m.type = 'view'
 )
 SELECT
-replace(replace(replace(
-      json_object(
-          'fk_info', (SELECT fk_metadata FROM fk_info),
-          'pk_info', (SELECT pk_metadata FROM pk_info),
-          'columns', (SELECT cols_metadata FROM cols),
-          'indexes', (SELECT indexes_metadata FROM indexes_metadata),
-          'tables', (SELECT tbls_metadata FROM tbls),
-          'views', (SELECT views_metadata FROM views),
+json_object(
+          'fk_info', json((SELECT fk_metadata FROM fk_info)),
+          'pk_info', json((SELECT pk_metadata FROM pk_info)),
+          'columns', json((SELECT cols_metadata FROM cols)),
+          'indexes', json((SELECT indexes_metadata FROM indexes_metadata)),
+          'tables', json((SELECT tbls_metadata FROM tbls)),
+          'views', json((SELECT views_metadata FROM views)),
           'database_name', 'sqlite',
           'version', sqlite_version()
-      ),
-      '\\"', '"'),'"[', '['), ']"', ']'
 ) AS metadata_json_to_import;
 `;
 
@@ -188,10 +186,10 @@ WITH fk_info AS (
               'table', m.name,
               'column', fk.[from],
               'foreign_key_name',
-                  'fk_' || m.name || '_' || fk.[from] || '_' || fk.[table] || '_' || fk.[to],
+                  'fk_' || m.name || '_' || fk.id,
               'reference_schema', '',
               'reference_table', fk.[table],
-              'reference_column', fk.[to],
+              'reference_column', COALESCE(fk.[to], (SELECT name FROM pragma_table_info(fk.[table]) WHERE pk = fk.seq + 1)),
               'fk_def',
                   'FOREIGN KEY (' || fk.[from] || ') REFERENCES ' || fk.[table] || '(' || fk.[to] || ')' ||
                   ' ON UPDATE ' || fk.on_update || ' ON DELETE ' || fk.on_delete
@@ -245,6 +243,7 @@ WITH fk_info AS (
               'cardinality', null,
               'size', null,
               'unique', (CASE WHEN idx.[unique] = 1 THEN true ELSE false END),
+              'is_primary', (CASE WHEN idx.origin = 'pk' THEN true ELSE false END),
               'direction', '',
               'column_position', ic.seqno + 1
           )
@@ -345,18 +344,15 @@ WITH fk_info AS (
       m.type = 'view' AND m.name NOT LIKE '\\_cf\\_%' ESCAPE '\\'
 )
 SELECT
-replace(replace(replace(
-      json_object(
-          'fk_info', (SELECT fk_metadata FROM fk_info),
-          'pk_info', (SELECT pk_metadata FROM pk_info),
-          'columns', (SELECT cols_metadata FROM cols),
-          'indexes', (SELECT indexes_metadata FROM indexes_metadata),
-          'tables', (SELECT tbls_metadata FROM tbls),
-          'views', (SELECT views_metadata FROM views),
+json_object(
+          'fk_info', json((SELECT fk_metadata FROM fk_info)),
+          'pk_info', json((SELECT pk_metadata FROM pk_info)),
+          'columns', json((SELECT cols_metadata FROM cols)),
+          'indexes', json((SELECT indexes_metadata FROM indexes_metadata)),
+          'tables', json((SELECT tbls_metadata FROM tbls)),
+          'views', json((SELECT views_metadata FROM views)),
           'database_name', 'sqlite',
           'version', ''
-      ),
-      '\\"', '"'),'"[', '['), ']"', ']'
 ) AS metadata_json_to_import;
 `;
 

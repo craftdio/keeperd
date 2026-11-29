@@ -54,7 +54,9 @@ keeperd init --local=/absolute/path/to/backend --branch=main
 keeperd start
 ```
 
-Schema inputs are automatically detected from static Atlas configuration and SQL files at any repository depth, on PostgreSQL 17. Clear inputs run automatically; different service/environment inputs prompt for a choice. Some configured repositories use dedicated Flyway, Alembic, or Airflow runners. See the [usage guide](README.md) for supported inputs.
+Schema inputs are automatically detected from static Atlas configuration and SQL files at any repository depth, using the selected database engine (PostgreSQL 17 by default). Clear inputs run automatically; different service/environment inputs prompt for a choice. Some configured repositories use dedicated Flyway, Alembic, or Airflow runners. See the [usage guide](README.md) for supported inputs.
+
+For a non-PostgreSQL local repository without an Atlas engine declaration, include the engine on the first initialization, for example `keeperd init --local=/absolute/path/to/backend --branch=main --database=mysql`.
 
 ## Everyday use
 
@@ -66,7 +68,7 @@ Use **Sync** whenever you want the latest schema. Your table layout, colors, Are
 
 To stop the server, press `Ctrl+C` in its terminal or run `keeperd stop` in another terminal. To start without opening a browser, use `keeperd start --no-open`.
 
-Your workspace is saved locally in SQLite. PostgreSQL 17 runs temporarily inside Docker to reproduce schemas; no PostgreSQL server installation or production database connection is needed. On macOS, the default data directory is `~/Library/Application Support/KeepERD/`. Browsers connected to a server using the same data directory share the workspace. To move layouts to another computer, export workspace JSON and apply it to an ERD from the same repository. Matching tables can receive layouts across different branches and commits. See [storage and recovery](SQLITE.md).
+Your workspace is saved locally in SQLite. The selected database engine runs temporarily inside Docker to reproduce schemas; no database server installation or production database connection is needed. See the [supported engines and runtime requirements](README.md#supported-schema-inputs). On macOS, the default data directory is `~/Library/Application Support/KeepERD/`. Browsers connected to a server using the same data directory share the workspace. To move layouts to another computer, export workspace JSON and apply it to an ERD from the same repository. Matching tables can receive layouts across different branches and commits. See [storage and recovery](SQLITE.md).
 
 ## Upgrade
 
