@@ -30,7 +30,7 @@
 <p align="center">
   <a href="https://github.com/craftdio/homebrew-keeperd"><img src="https://img.shields.io/badge/Install-Homebrew-91BEC9?logo=homebrew&amp;logoColor=white&amp;labelColor=161B22" alt="Install with Homebrew"></a>
   <a href=".nvmrc"><img src="https://img.shields.io/badge/Runtime-Node.js%2026.12.1-91BEC9?logo=nodedotjs&amp;logoColor=white&amp;labelColor=161B22" alt="Node.js 26.12.1 runtime, installed automatically by Homebrew"></a>
-  <a href="tools/local-erd/README.md#supported-schema-inputs"><img src="https://img.shields.io/badge/Schema%20Replay-PostgreSQL%2017-91BEC9?logo=postgresql&amp;logoColor=white&amp;labelColor=161B22" alt="PostgreSQL 17 schema replay in Docker"></a>
+  <a href="tools/local-erd/README.md#supported-schema-inputs"><img src="https://img.shields.io/badge/Schema%20Replay-Multi--DB%20SQL-91BEC9?labelColor=161B22" alt="Multiple database engines for SQL schema replay in Docker"></a>
   <a href="tools/local-erd/SQLITE.md"><img src="https://img.shields.io/badge/Storage-SQLite-91BEC9?labelColor=161B22" alt="Workspace stored locally in SQLite"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-91BEC9?labelColor=161B22" alt="GNU AGPL version 3"></a>
 </p>
