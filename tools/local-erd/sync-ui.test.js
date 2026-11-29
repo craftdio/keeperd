@@ -403,7 +403,7 @@ it('shows the selected Airflow metadata database and pinned version', async () =
     choose('');
     await vi.waitFor(() =>
         expect(document.querySelector('#erd-input-status').textContent).toBe(
-            '스키마 입력 · Airflow 메타 DB · Dockerfile · Airflow 3.3.1 · 3개'
+            '스키마 입력 · Airflow 메타 DB · Dockerfile · Airflow 3.3.1 · 3개 · PostgreSQL'
         )
     );
 });
@@ -486,7 +486,7 @@ it('switches the sync basis between the current local worktree and GitHub remote
     );
     await vi.waitFor(() =>
         expect(document.querySelector('#erd-input-status').textContent).toBe(
-            '스키마 입력 · Atlas 선언 스키마 · db/schema/*.sql · 18개'
+            '스키마 입력 · Atlas 선언 스키마 · db/schema/*.sql · 18개 · PostgreSQL'
         )
     );
     await vi.waitFor(() =>
@@ -1371,4 +1371,49 @@ it('reuses a saved schema choice and rediscovers inputs if the choice is stale',
         expect.stringContaining('schema-source=auto'),
         expect.objectContaining({ method: 'POST' })
     );
+});
+
+it('offers every database engine and forwards the selected engine to Git Sync', async () => {
+    const fetch = vi.fn(async (url, options) => {
+        if (url.startsWith('/api/local/branches'))
+            return response({ branches: ['main'], current: 'main' });
+        if (options?.method === 'POST')
+            return response({
+                id: 19,
+                status: 'running',
+                progress: 3,
+                message: 'syncing',
+            });
+        return response(
+            url === '/api/sync' ? { status: 'idle' } : { snapshots: [] }
+        );
+    });
+    vi.stubGlobal('fetch', fetch);
+    await import('./sync-ui.js');
+    choose('registered-id');
+    const engines = document.querySelector('#erd-database');
+    await vi.waitFor(() => expect(engines.disabled).toBe(false));
+    expect([...engines.options].map((option) => option.value)).toEqual([
+        '',
+        'postgresql',
+        'mysql',
+        'mariadb',
+        'sqlite',
+        'sql_server',
+        'cockroachdb',
+        'oracle',
+        'clickhouse',
+    ]);
+    engines.value = 'mysql';
+    engines.dispatchEvent(new Event('change'));
+    vi.useFakeTimers();
+    document.querySelector('#erd-sync-action').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const [url] = fetch.mock.calls.find(
+        ([, options]) => options?.method === 'POST'
+    );
+    expect(new URL(url, 'http://localhost').searchParams.get('database')).toBe(
+        'mysql'
+    );
+    expect(engines.disabled).toBe(true);
 });

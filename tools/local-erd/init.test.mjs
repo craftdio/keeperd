@@ -29,6 +29,7 @@ test(
                 'branches.mjs',
                 'local-source.mjs',
                 'schema-replay.mjs',
+                'database-engines.js',
                 'git-credentials.mjs',
                 'build-state.mjs',
                 'cli-command.mjs',
@@ -68,6 +69,11 @@ test(
                 );
             const empty = run();
             assert.equal(empty.status, 0, empty.stderr);
+            const beforeInvalid = readFileSync(log, 'utf8');
+            assert.equal(run('--database=unknown').status, 1);
+            assert.equal(run('--database=').status, 1);
+            assert.equal(readFileSync(log, 'utf8'), beforeInvalid);
+            assert.match(run('--help').stdout, /--database=ENGINE/);
             assert.deepEqual(
                 JSON.parse(
                     readFileSync(

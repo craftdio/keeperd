@@ -50,6 +50,7 @@ test(
                 'local-branches.mjs',
                 'local-branches-worker.mjs',
                 'schema-replay.mjs',
+                'database-engines.js',
                 'sync-errors.mjs',
                 'git-credentials.mjs',
                 'memory-cache.mjs',
@@ -73,7 +74,7 @@ const selection = process.argv.find(arg => arg.startsWith('--schema-source='));
 if (fs.existsSync(choiceFile) && !selection) {
     console.error(JSON.stringify({code:'SCHEMA_SELECTION_REQUIRED', error:'스키마 선택 필요', candidates:[{id:'sql:atlas-schema:api/schema/',path:'api/schema/*.sql',files:1,evidence:'SQL 감지',label:'SQL 선언 스키마'}]}));
     process.exitCode=1;
-} else { fs.writeFileSync(new URL('../../selection.txt', import.meta.url), selection ?? 'auto'); console.log('PROGRESS 90 captured local input'); }`
+} else { fs.writeFileSync(new URL('../../arguments.json', import.meta.url), JSON.stringify(process.argv)); fs.writeFileSync(new URL('../../selection.txt', import.meta.url), selection ?? 'auto'); console.log('PROGRESS 90 captured local input'); }`
             );
             writeFileSync(
                 path.join(tools, 'build.mjs'),
@@ -333,6 +334,15 @@ process.exit(child.status ?? 1);
                     },
                     body: JSON.stringify(body),
                 });
+            const engineModule = await fetch(`${base}/database-engines.js`);
+            assert.match(
+                engineModule.headers.get('content-type'),
+                /javascript/
+            );
+            assert.match(
+                await engineModule.text(),
+                /export const databaseEngines/
+            );
             const rejected = await post(
                 { path: repo },
                 { Origin: 'https://evil.invalid' }
@@ -439,6 +449,26 @@ process.exit(child.status ?? 1);
                 '--schema-source=sql:atlas-schema:api/schema/'
             );
             assert.equal((await submit('x'.repeat(4097))).status, 400);
+            const invalidDatabase = await fetch(
+                `${base}/api/sync?branch=main&local=${registered.id}&database=unknown`,
+                { method: 'POST', headers: { 'X-Local-ERD': 'sync' } }
+            );
+            assert.equal(invalidDatabase.status, 400);
+            assert.equal(
+                (await invalidDatabase.json()).code,
+                'DATABASE_TYPE_INVALID'
+            );
+            const engineJob = await fetch(
+                `${base}/api/sync?branch=main&local=${registered.id}&database=mysql&schema-source=${encodeURIComponent(ambiguous.candidates[0].id)}`,
+                { method: 'POST', headers: { 'X-Local-ERD': 'sync' } }
+            );
+            assert.equal(engineJob.status, 202);
+            assert.equal((await finish()).status, 'success');
+            assert.ok(
+                JSON.parse(
+                    readFileSync(path.join(root, 'arguments.json'), 'utf8')
+                ).includes('--database=mysql')
+            );
 
             assert.equal(
                 (

@@ -1,4 +1,6 @@
-export const oracleDBQuery = `----------------------------------------------------------------------------
+export const getOracleDBQuery = (
+    options: { includeDefaults?: boolean } = {}
+): string => `----------------------------------------------------------------------------
 -- 1.  FOREIGN-KEY METADATA
 ----------------------------------------------------------------------------
 WITH fk_info AS (
@@ -80,8 +82,10 @@ WITH fk_info AS (
 	       KEY 'ordinal_position'         VALUE column_id,
 	       KEY 'nullable'                 VALUE CASE nullable
 	                                            WHEN 'Y' THEN 'true' ELSE 'false' END FORMAT JSON,
-	       KEY 'default'                  VALUE '""' FORMAT JSON,
-	       KEY 'collation'                VALUE '""' FORMAT JSON
+	       KEY 'default'                  VALUE ${options.includeDefaults ? 'data_default_vc' : `'""' FORMAT JSON`},
+	       KEY 'default_length'           VALUE default_length,
+	       KEY 'collation'                VALUE '""' FORMAT JSON,
+	       KEY 'is_identity'              VALUE CASE identity_column WHEN 'YES' THEN 'true' ELSE 'false' END FORMAT JSON
 	       RETURNING CLOB
 	     ) AS json_data
 	FROM   all_tab_columns
@@ -103,7 +107,11 @@ WITH fk_info AS (
 	         KEY 'direction'       VALUE CASE c.descend WHEN 'DESC' THEN 'desc' ELSE 'asc' END,
 	         KEY 'column_position' VALUE c.column_position,
 	         /* boolean → use FORMAT JSON so true/false are not quoted */
-	         KEY 'unique'          VALUE CASE i.uniqueness WHEN 'UNIQUE' THEN 'true' ELSE 'false' END FORMAT JSON
+	         KEY 'unique'          VALUE CASE i.uniqueness WHEN 'UNIQUE' THEN 'true' ELSE 'false' END FORMAT JSON,
+	         KEY 'is_primary'      VALUE CASE WHEN EXISTS (
+	           SELECT 1 FROM all_constraints p WHERE p.constraint_type = 'P'
+	             AND p.index_owner = i.owner AND p.index_name = i.index_name
+	         ) THEN 'true' ELSE 'false' END FORMAT JSON
 	         RETURNING CLOB
 	       ) AS json_data
 	FROM   all_indexes      i
@@ -128,6 +136,10 @@ WITH fk_info AS (
 	     ) AS json_data
 	FROM   all_tables
 	WHERE  owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA')
+	UNION ALL
+	SELECT JSON_OBJECT(KEY 'schema' VALUE owner, KEY 'table' VALUE view_name, KEY 'type' VALUE 'VIEW' RETURNING CLOB)
+	FROM all_views
+	WHERE owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA')
 	),
 	views AS (
 	SELECT JSON_OBJECT(
@@ -145,12 +157,12 @@ WITH fk_info AS (
 	6.  COMPOSE THE FINAL JSON DOCUMENT
 	==============================================================*/
 	SELECT JSON_OBJECT(
-	     KEY 'fk_info'       VALUE (SELECT JSON_ARRAYAGG(json_data RETURNING CLOB) FROM fk_info),
-	     KEY 'pk_info'       VALUE (SELECT JSON_ARRAYAGG(json_data RETURNING CLOB) FROM pk_info),
-	     KEY 'columns'       VALUE (SELECT JSON_ARRAYAGG(json_data RETURNING CLOB) FROM cols),
-	     KEY 'indexes'       VALUE (SELECT JSON_ARRAYAGG(json_data RETURNING CLOB) FROM indexes),
-	     KEY 'tables'        VALUE (SELECT JSON_ARRAYAGG(json_data RETURNING CLOB) FROM tbls),
-	     KEY 'views'         VALUE (SELECT JSON_ARRAYAGG(json_data RETURNING CLOB) FROM views),
+	     KEY 'fk_info'       VALUE (SELECT JSON_ARRAYAGG(json_data FORMAT JSON RETURNING CLOB) FROM fk_info),
+	     KEY 'pk_info'       VALUE (SELECT JSON_ARRAYAGG(json_data FORMAT JSON RETURNING CLOB) FROM pk_info),
+	     KEY 'columns'       VALUE (SELECT JSON_ARRAYAGG(json_data FORMAT JSON RETURNING CLOB) FROM cols),
+	     KEY 'indexes'       VALUE (SELECT JSON_ARRAYAGG(json_data FORMAT JSON RETURNING CLOB) FROM indexes),
+	     KEY 'tables'        VALUE (SELECT JSON_ARRAYAGG(json_data FORMAT JSON RETURNING CLOB) FROM tbls),
+	     KEY 'views'         VALUE (SELECT JSON_ARRAYAGG(json_data FORMAT JSON RETURNING CLOB) FROM views),
 	     KEY 'schema'        VALUE SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
 	     KEY 'database_name' VALUE SYS_CONTEXT('USERENV','DB_NAME'),
 	     KEY 'version' 		 VALUE SYS_CONTEXT('USERENV','DB_NAME')
@@ -158,3 +170,7 @@ WITH fk_info AS (
 	   ) AS metadata_json_to_import
 	FROM   dual
 `;
+
+// Keep the interactive import query compatible with Oracle 19c, whose
+// ALL_TAB_COLUMNS view has DATA_DEFAULT (LONG), but no DATA_DEFAULT_VC.
+export const oracleDBQuery = getOracleDBQuery();

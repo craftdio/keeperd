@@ -49,6 +49,9 @@ test(
             mkdirSync(tools, { recursive: true });
             for (const file of [
                 'sync.mjs',
+                'database-replay.mjs',
+                'metadata-normalize.mjs',
+                'metadata-queries.mjs',
                 'alembic-replay.mjs',
                 'airflow-replay.mjs',
                 'atomic-publish.mjs',
@@ -56,6 +59,7 @@ test(
                 'cli-command.mjs',
                 'local-source.mjs',
                 'schema-replay.mjs',
+                'database-engines.js',
                 'sync-errors.mjs',
                 'git-credentials.mjs',
                 'state-paths.mjs',

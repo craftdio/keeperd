@@ -330,6 +330,7 @@ test('local init skips gh authentication and reuses its local snapshot', () =>
             'branches.mjs',
             'local-source.mjs',
             'schema-replay.mjs',
+            'database-engines.js',
             'sync-errors.mjs',
             'git-credentials.mjs',
             'build-state.mjs',
@@ -397,6 +398,9 @@ test('local replay publishes isolated commit/worktree snapshots and preserves al
         mkdirSync(tools, { recursive: true });
         for (const file of [
             'sync.mjs',
+            'database-replay.mjs',
+            'metadata-normalize.mjs',
+            'metadata-queries.mjs',
             'alembic-replay.mjs',
             'airflow-replay.mjs',
             'atomic-publish.mjs',
@@ -404,6 +408,7 @@ test('local replay publishes isolated commit/worktree snapshots and preserves al
             'cli-command.mjs',
             'local-source.mjs',
             'schema-replay.mjs',
+            'database-engines.js',
             'sync-errors.mjs',
             'git-credentials.mjs',
             'state-paths.mjs',

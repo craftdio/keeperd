@@ -1,3 +1,5 @@
+import { databaseTypeFromUrl } from './database-engines.js';
+
 // Git pathspecs collect only potential schema inputs, at any repository depth.
 export const schemaInputPaths = [
     '*.sql',
@@ -442,15 +444,26 @@ function detectedSchemaSources(input) {
                     problem ??= `스키마 SQL을 찾지 못했습니다: ${target}`;
                 for (const name of sql) files.add(name);
             }
+            let databaseType;
             for (const attribute of ['dev', 'url']) {
                 const value = staticStrings(env.attributes.get(attribute))?.[0];
-                if (
-                    value &&
-                    !/^(?:postgres(?:ql)?:|docker:\/\/postgres(?:ql)?\/)/i.test(
-                        value
+                if (!value) continue;
+                const detected = databaseTypeFromUrl(value);
+                if (!detected) problem = '지원하지 않는 Atlas DB 종류입니다.';
+                else if (
+                    databaseType &&
+                    databaseType !== detected &&
+                    ![
+                        ['mysql', 'mariadb'],
+                        ['postgresql', 'cockroachdb'],
+                    ].some(
+                        (family) =>
+                            family.includes(databaseType) &&
+                            family.includes(detected)
                     )
                 )
-                    problem = '현재 스키마 Sync는 PostgreSQL만 지원합니다.';
+                    problem = 'Atlas dev와 url의 DB 종류가 다릅니다.';
+                else databaseType ??= detected;
             }
             const sorted = [...files]
                 .filter(
@@ -463,8 +476,9 @@ function detectedSchemaSources(input) {
                         : a.localeCompare(b)
                 );
             candidates.push({
-                id: `atlas:${kind}:${targets.sort().join('|') || evidence}`,
+                id: `atlas:${kind}:${targets.sort().join('|') || evidence}${databaseType && databaseType !== 'postgresql' ? `:${databaseType}` : ''}`,
                 kind,
+                ...(databaseType ? { databaseType } : {}),
                 label:
                     kind === 'atlas-schema'
                         ? 'Atlas 선언 스키마'

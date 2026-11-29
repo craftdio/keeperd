@@ -12,6 +12,7 @@ import { hasCurrentBuild } from './build-state.mjs';
 import { localCommand } from './cli-command.mjs';
 import { stateDirectory } from './state-paths.mjs';
 import { acquireStateLock } from './state-lock.mjs';
+import { databaseEngines } from './database-engines.js';
 
 const root = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -37,12 +38,20 @@ const node = (file, extra = []) =>
 
 if (args.includes('--help')) {
     console.log(
-        `${localCommand('init')}${process.env.KEEPERD_CLI === '1' ? '' : ' --'} [--local=/absolute/clone/path] [--branch=main] [--rebuild]\nGitHub 저장소는 화면에서 선택한 뒤 Sync하세요.`
+        `${localCommand('init')}${process.env.KEEPERD_CLI === '1' ? '' : ' --'} [--local=/absolute/clone/path] [--branch=main] [--database=ENGINE] [--rebuild]\nDB: ${Object.keys(databaseEngines).join(', ')}\nGitHub 저장소는 화면에서 선택한 뒤 Sync하세요.`
     );
     process.exit(0);
 }
 
 try {
+    const requestedDatabase = option('database');
+    if (
+        hasOption('database') &&
+        !Object.hasOwn(databaseEngines, requestedDatabase)
+    )
+        throw new Error(
+            '지원하는 DB 종류를 --database로 선택하세요. init --help에서 목록을 확인할 수 있습니다.'
+        );
     if (hasOption('repository'))
         throw new Error(
             `GitHub 저장소는 ${localCommand('start')} 화면에서 선택한 뒤 Sync하세요.`
@@ -119,7 +128,8 @@ try {
             : [];
     if (
         repositoryUrl &&
-        (!snapshots.length ||
+        (requestedDatabase ||
+            !snapshots.length ||
             (branch && !snapshots.some((s) => s.branch === branch)))
     ) {
         const branches = local
@@ -161,6 +171,7 @@ try {
             `--branch=${branch}`,
             ...(!local ? [`--repository=${repositoryUrl}`] : []),
             ...(local ? [`--local=${local.id}`] : []),
+            ...(requestedDatabase ? [`--database=${requestedDatabase}`] : []),
         ]);
     if (shouldBuild) {
         node('build.mjs');
