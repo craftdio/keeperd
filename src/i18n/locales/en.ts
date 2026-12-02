@@ -2,6 +2,191 @@ import type { LanguageMetadata } from '../types';
 
 export const en = {
     translation: {
+        ai_domain_layout: {
+            studio: {
+                settings: 'AI settings and session',
+                map: 'Business map',
+                current: 'Current diagram · no changes applied',
+                candidate: 'Proposed business map · not yet applied',
+                coverage:
+                    '{{count}} / {{total}} tables · {{links}} relationships',
+                assignments: 'Domains and assignments · {{count}} tables',
+                adjust: 'Adjust this map',
+                adjust_placeholder:
+                    'Describe the business boundary or grouping you want to change…',
+                session_note:
+                    'Continues from the last validated result. Up to 8 adjustments per work session; closing this window clears the session.',
+                continue: 'Send adjustment',
+            },
+            execution: {
+                title: 'Execution details',
+                prompt: 'Sent prompt',
+                turn: 'Turn {{count}}',
+                session_help:
+                    'The latest 16 runs are kept in this window. This window keeps the work history and sends the previous validated result with each adjustment. Each CLI call starts a new process. Only public output is shown; provider reasoning and credentials are excluded. Some CLIs report output only at completion.',
+                stages: {
+                    preflight: 'Checking connection',
+                    context: 'Checking business context',
+                    classification: 'Classifying business domains',
+                    validation: 'Validating all table assignments',
+                    layout: 'Arranging business centers and details',
+                    routing: 'Routing FK connections',
+                    ready: 'Preview ready',
+                    error: 'Execution failed',
+                    cancelled: 'Cancelled',
+                },
+            },
+
+            placing: 'Placing tables and routing foreign keys…',
+            erd_preview: 'ERD preview',
+            preview_zoom_in: 'Zoom in preview',
+            preview_zoom_out: 'Zoom out preview',
+            preview_fit: 'Fit entire ERD',
+            preview_help:
+                'Drag to pan · scroll to zoom · arrow keys, +/−, 0 to fit. Preview only; your ERD changes when you apply.',
+
+            connection_status: {
+                disabled: 'CLI discovery disabled',
+                ready: 'Connected',
+                detected: 'Installed · authentication checked on use',
+                not_configured: 'API key required',
+                not_installed: 'CLI not installed',
+                auth_required: 'Sign-in or a valid key required',
+                account_restricted:
+                    'Account unavailable · sign in with another account in Antigravity',
+                unsupported:
+                    'This CLI version does not support the required execution options',
+                error: 'Connection could not be checked; refresh to retry',
+            },
+            save_key: 'Save key',
+            remove_saved_key: 'Remove saved key',
+            key_save_failed:
+                'The key could not be saved. Check the local server connection.',
+            local_key_help:
+                'Saved on this computer only. Keys are never included in diagrams or exports. Removing a saved key restores any environment-variable configuration.',
+            key_placeholder: 'Enter your API key',
+            api_key: 'API key',
+            set_key: 'Set key',
+            cli_aliases: 'CLI aliases; access is checked on use',
+            cli_default: 'CLI default model',
+            refresh_connections: 'Refresh',
+            discovery_help:
+                'Installed CLIs and available API models are detected without generating an AI response.',
+            google_login_help:
+                'For Google account sign-in, use Antigravity CLI.',
+            layout_options: 'Layout options',
+            connections: 'Connections',
+            choose_available_model:
+                'This model or connection is unavailable. Choose another or reconnect.',
+            unavailable_selection: 'Unavailable · {{model}}',
+            choose_model: 'Choose a connection and model',
+            connection_auto: 'Recommended · {{model}}',
+            context_model: 'Context-check model',
+            context_summary:
+                'Context check: {{model}} · only when context is entered',
+            title: 'Domain layout',
+            description:
+                'Group all {{count}} tables by business meaning, share domain colors, and leave space between domains.',
+            disclosure:
+                'Schema names, comments and relationships are sent through the selected AI connections. Row data is not sent. Your provider’s API charges or CLI account limits apply.',
+            include_comments: 'Include table and column comments',
+            limits: 'The entire diagram, including hidden tables, must fit both limits: 1,000 tables and 2 MiB of metadata. Omit comments or use a smaller diagram if needed.',
+            model: 'Model: {{model}}',
+            model_choice: 'Use AI',
+            connection_choice: 'Connection',
+            model_label: 'Model',
+            choose_connection: 'Choose a connection',
+            connection_recommended: 'Recommended',
+            stored_domains: 'Saved domains',
+            incremental_model: 'New-table classification model',
+            auto_arrange: 'Automatically place new tables after branch updates',
+            auto_arrange_help:
+                'Apply a full classification once. Branch updates then preserve existing positions and place only new tables, reusing or creating domains. The selected connection’s usage limits apply.',
+            save_preferences: 'Save settings',
+            preferences_saved:
+                'Settings saved for this repository. Existing positions were not changed.',
+            incremental_running:
+                'Placing new tables… Click to cancel and review',
+            incremental_applied: 'Placed {{count}} new tables',
+            incremental_failed: 'New tables need attention',
+            incremental_retry: 'Retry new tables only',
+            retry_saving: 'Retry saving',
+            incremental_review:
+                '{{count}} new assignments need review. Check their reasons or classify again to correct them.',
+            checking: 'Checking AI configuration…',
+            key_required:
+                'Choose a connection below. Add an API key or sign in to a supported CLI, then refresh.',
+            guidance: 'Business context (optional)',
+            guidance_ignored:
+                'The context was unrelated or unclear, so classification used schema evidence only.',
+            guidance_placeholder:
+                'For example: keep user high-school education with schools, university majors with higher education, and reusable classifications gray.',
+            preserve_areas: 'Keep table positions inside existing Areas',
+            area_kept:
+                'Tables in existing Areas keep their positions and receive domain colors. Other tables are grouped beside them.',
+            area_detached:
+                'Rearrange all tables and detach them from existing Areas. Existing Areas and notes stay in place.',
+            generating:
+                'Classifying business domains… This can take a few minutes.',
+            preview: 'Review {{count}} domains before applying',
+            taxonomy_help:
+                'Reference and taxonomy tables are gray within their supporting domain. Correct any assignment below before applying.',
+            taxonomy: 'Taxonomy / reference (gray)',
+            low_confidence: 'Needs review',
+            domain_for: 'Domain for {{name}}',
+            search: 'Search tables',
+            cancel: 'Cancel',
+            generate: 'Classify domains',
+            regenerate: 'Classify again',
+            apply: 'Apply colors & layout',
+            saving: 'Saving…',
+            errors: {
+                AI_LAYOUT_PLACEMENT_FAILED:
+                    'Could not compute the complete layout. Retry; your ERD has not changed.',
+                AI_LAYOUT_UPSTREAM_ERROR:
+                    'The AI provider could not process the request. Try again later.',
+                AI_LAYOUT_CLI_FAILED:
+                    'The CLI could not finish. Sign in to the CLI and retry.',
+                AI_LAYOUT_CLI_UNSUPPORTED:
+                    'This CLI version lacks required execution options. Update it or choose another connection.',
+                AI_LAYOUT_CANCELLED:
+                    'Automatic classification was cancelled. Review the layout or retry new tables. If saving had already begun, use Undo to restore the previous positions.',
+                AI_LAYOUT_CONTEXT_CHECK_FAILED:
+                    'Could not check business context. Retry or leave it blank.',
+                AI_LAYOUT_CONFIG_ERROR:
+                    'Cannot read AI configuration. Use the local KeepERD server and check its environment.',
+                AI_LAYOUT_KEY_REQUIRED:
+                    'Configure an API key or CLI connection.',
+                AI_LAYOUT_RATE_LIMITED:
+                    'The selected connection reached a request or usage limit. Check its account and retry later.',
+                AI_LAYOUT_ACCESS_DENIED:
+                    'Sign in to the selected connection again, or check its API key and permissions.',
+                AI_LAYOUT_ACCOUNT_RESTRICTED:
+                    'This account cannot use the selected AI connection. Sign in with an eligible account in Antigravity, then refresh Connections.',
+                AI_LAYOUT_MODEL_UNAVAILABLE:
+                    'Choose an available model for this connection.',
+                AI_LAYOUT_BUSY:
+                    'An AI layout request is already running. Wait for it to finish.',
+                AI_LAYOUT_TOO_LARGE:
+                    'The request exceeds 1,000 tables or 2 MiB of metadata. Turn off comments or use a smaller diagram.',
+                AI_LAYOUT_INVALID_INPUT:
+                    'Schema metadata is invalid or exceeds the supported limits (1,000 tables).',
+                AI_LAYOUT_INCOMPLETE:
+                    'The classification did not complete. Try a smaller diagram.',
+                AI_LAYOUT_REFUSED:
+                    'The model declined to classify this schema.',
+                AI_LAYOUT_INVALID_RESULT:
+                    'The classification is incomplete or invalid. Generate it again.',
+                AI_LAYOUT_UNAVAILABLE:
+                    'The AI request timed out or could not connect. Try again later.',
+                AI_LAYOUT_STALE:
+                    'The diagram changed after classification started. Classify again to use the current diagram.',
+                AI_LAYOUT_SAVE_FAILED:
+                    'The layout could not be saved. Check the workspace connection before continuing.',
+                AI_LAYOUT_FAILED:
+                    'Could not generate a domain layout. Check the server configuration and try again.',
+            },
+        },
         editor_sidebar: {
             new_diagram: 'New',
             browse: 'Open',

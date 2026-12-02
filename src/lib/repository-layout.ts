@@ -3,7 +3,14 @@ import type { DBTable } from './domain/db-table';
 
 type Position = Pick<
     DBTable,
-    'x' | 'y' | 'width' | 'color' | 'parentAreaId' | 'expanded' | 'order'
+    | 'x'
+    | 'y'
+    | 'width'
+    | 'color'
+    | 'parentAreaId'
+    | 'expanded'
+    | 'order'
+    | 'businessDomain'
 >;
 export interface RepositoryLayout {
     version?: number;
@@ -33,7 +40,7 @@ export function captureRepositoryLayout(
 ): RepositoryLayout {
     const tables = { ...previous?.tables };
     for (const table of diagram.tables ?? []) {
-        const { x, y, width, color, expanded, order } = table;
+        const { x, y, width, color, expanded, order, businessDomain } = table;
         tables[key(table)] = {
             x,
             y,
@@ -41,6 +48,7 @@ export function captureRepositoryLayout(
             color,
             expanded,
             order,
+            businessDomain: businessDomain ?? null,
             parentAreaId: table.parentAreaId
                 ? logicalId(table.parentAreaId)
                 : undefined,

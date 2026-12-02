@@ -1,7 +1,9 @@
 import type { StorageContext } from './storage-context';
 import type { Diagram } from '@/lib/domain/diagram';
+import type { DomainLayoutScope } from '@/lib/domain/business-domain';
 import {
     readWorkspace,
+    retryWorkspaceWrites,
     writeWorkspace,
 } from '../../../tools/local-erd/workspace-client.js';
 
@@ -42,6 +44,12 @@ export function createServerStorage(): StorageContext {
         await writeWorkspace(action, params);
     };
     Object.assign(methods, {
+        retryFailedWrites: retryWorkspaceWrites,
+        getDomainLayoutScope: async (diagramId: string) =>
+            (await readWorkspace({
+                refresh: true,
+                selection: { kind: 'business-domains', diagramId },
+            })) as DomainLayoutScope,
         getConfig: async () => readWorkspace({ selection: { kind: 'config' } }),
         updateConfig: (config: unknown) => put('updateConfig', config),
         getDiagramFilter: async (id: string) =>

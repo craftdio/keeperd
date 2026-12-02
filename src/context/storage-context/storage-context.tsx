@@ -9,8 +9,11 @@ import type { Area } from '@/lib/domain/area';
 import type { DBCustomType } from '@/lib/domain/db-custom-type';
 import type { DiagramFilter } from '@/lib/domain/diagram-filter/diagram-filter';
 import type { Note } from '@/lib/domain/note';
+import type { DomainLayoutScope } from '@/lib/domain/business-domain';
 
 export interface StorageContext {
+    retryFailedWrites?: () => Promise<void>;
+    getDomainLayoutScope: (diagramId: string) => Promise<DomainLayoutScope>;
     // Config operations
     getConfig: () => Promise<ChartDBConfig | undefined>;
     updateConfig: (config: Partial<ChartDBConfig>) => Promise<void>;
@@ -61,7 +64,11 @@ export interface StorageContext {
         id: string;
         attributes: Partial<DBTable>;
     }) => Promise<void>;
-    putTable: (params: { diagramId: string; table: DBTable }) => Promise<void>;
+    putTable: (params: {
+        diagramId: string;
+        table: DBTable;
+        settleDomainPending?: boolean;
+    }) => Promise<void>;
     deleteTable: (params: { diagramId: string; id: string }) => Promise<void>;
     listTables: (diagramId: string) => Promise<DBTable[]>;
     deleteDiagramTables: (diagramId: string) => Promise<void>;
@@ -156,6 +163,11 @@ export interface StorageContext {
 }
 
 export const storageInitialValue: StorageContext = {
+    getDomainLayoutScope: async (id) => ({
+        key: `diagram:${id}`,
+        managed: false,
+        domains: [],
+    }),
     getConfig: emptyFn,
     updateConfig: emptyFn,
 

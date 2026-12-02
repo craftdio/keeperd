@@ -45,6 +45,7 @@ import { useLayout } from '@/hooks/use-layout';
 import { useChartDB } from '@/hooks/use-chartdb';
 import type { ChartDBContext } from '@/context/chartdb-context/chartdb-context';
 import type { DBRelationship } from '@/lib/domain/db-relationship';
+import { tableVisibleFields } from '@/lib/table-visible-fields';
 import type { DBField } from '@/lib/domain/db-field';
 import { useTranslation } from 'react-i18next';
 import { TableNodeContextMenu } from './table-node-context-menu';
@@ -284,45 +285,11 @@ const TableNodeContent: React.FC<TableNodeContentProps> = React.memo(
                     ? fields.slice(0, editModeInitialFieldCount)
                     : fields;
 
-            if (expanded || fieldsToConsider.length <= TABLE_MINIMIZED_FIELDS) {
-                return fieldsToConsider;
-            }
-
-            const mustDisplayedFields: DBField[] = [];
-            const nonMustDisplayedFields: DBField[] = [];
-
-            for (const field of fieldsToConsider) {
-                if (relatedFieldIds.has(field.id) || field.primaryKey) {
-                    mustDisplayedFields.push(field);
-                } else {
-                    nonMustDisplayedFields.push(field);
-                }
-            }
-
-            // Take required fields up to limit
-            const visibleMustDisplayedFields = mustDisplayedFields.slice(
-                0,
-                TABLE_MINIMIZED_FIELDS
+            return tableVisibleFields(
+                fieldsToConsider,
+                expanded,
+                relatedFieldIds
             );
-            const remainingSlots =
-                TABLE_MINIMIZED_FIELDS - visibleMustDisplayedFields.length;
-
-            // Fill remaining slots with non-required fields
-            const visibleNonMustDisplayedFields =
-                remainingSlots > 0
-                    ? nonMustDisplayedFields.slice(0, remainingSlots)
-                    : [];
-
-            // Combine and maintain original order
-            const visibleFieldsSet = new Set([
-                ...visibleMustDisplayedFields,
-                ...visibleNonMustDisplayedFields,
-            ]);
-            const result = fieldsToConsider.filter((field) =>
-                visibleFieldsSet.has(field)
-            );
-
-            return result;
         }, [
             expanded,
             fields,

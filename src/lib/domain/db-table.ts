@@ -9,6 +9,8 @@ import { deepCopy, findContainingArea } from '../utils';
 import { schemaNameToDomainSchemaName } from './db-schema';
 import { z } from 'zod';
 import type { Area } from './area';
+import { businessDomainSchema } from './business-domain';
+import type { BusinessDomain } from './business-domain';
 
 export const MAX_TABLE_SIZE = 450;
 export const MID_TABLE_SIZE = 337;
@@ -33,6 +35,7 @@ export interface DBTable {
     order?: number | null;
     expanded?: boolean | null;
     parentAreaId?: string | null;
+    businessDomain?: BusinessDomain | null;
 }
 
 export const dbTableSchema: z.ZodType<DBTable> = z.object({
@@ -53,6 +56,7 @@ export const dbTableSchema: z.ZodType<DBTable> = z.object({
     order: z.number().or(z.null()).optional(),
     expanded: z.boolean().or(z.null()).optional(),
     parentAreaId: z.string().or(z.null()).optional(),
+    businessDomain: businessDomainSchema.nullable().optional(),
 });
 
 export const generateTableKey = ({

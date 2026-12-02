@@ -29,3 +29,7 @@ stats/
 # Local ERD repository, configuration, and generated schema snapshots
 .local-erd/
 public/data
+
+# Local AI credentials (including a custom state directory inside this checkout)
+ai-credentials.json
+.ai-credentials-*.tmp

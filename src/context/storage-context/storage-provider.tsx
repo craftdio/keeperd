@@ -15,6 +15,7 @@ import type { DBCustomType } from '@/lib/domain/db-custom-type';
 import type { DiagramFilter } from '@/lib/domain/diagram-filter/diagram-filter';
 import type { Note } from '@/lib/domain/note';
 import { mergeBranchDiagram } from '@/lib/local-branch-merge';
+import { businessDomainCatalog } from '@/lib/domain/business-domain';
 import {
     migrateLocalErdBackups,
     type LocalErdBackup,
@@ -34,6 +35,7 @@ export const BrowserStorageProvider: React.FC<React.PropsWithChildren> = ({
             local_erd_backups: EntityTable<LocalErdBackup, 'key'>;
             repository_layouts: EntityTable<RepositoryLayout, 'id'>;
             saveRepositoryLayout: (diagramId: string) => Promise<void>;
+            getDomainLayoutScope: StorageContext['getDomainLayoutScope'];
             diagrams: EntityTable<
                 Diagram,
                 'id' // primary key "id" (for the typings only)
@@ -258,6 +260,25 @@ export const BrowserStorageProvider: React.FC<React.PropsWithChildren> = ({
         dexieDB.version(14).stores({ repository_layouts: 'id' });
         dexieDB.version(15).stores({ local_erd_backups: 'key, diagramId' });
         const repositoryIds = new Map<string, string>();
+        dexieDB.getDomainLayoutScope = async (diagramId) => {
+            const repository = repositoryIds.get(diagramId);
+            const layout = repository
+                ? await dexieDB.repository_layouts.get(repository)
+                : undefined;
+            const placements = layout
+                ? Object.values(layout.tables)
+                : await dexieDB.db_tables
+                      .where('diagramId')
+                      .equals(diagramId)
+                      .toArray();
+            return {
+                key: repository ?? `diagram:${diagramId}`,
+                managed: !!repository,
+                domains: businessDomainCatalog(
+                    placements.map((table) => table.businessDomain)
+                ),
+            };
+        };
         const readLayoutDiagram = async (
             diagramId: string,
             sourceDB: LocalDB = dexieDB
@@ -1187,6 +1208,7 @@ export const BrowserStorageProvider: React.FC<React.PropsWithChildren> = ({
     return (
         <storageContext.Provider
             value={{
+                getDomainLayoutScope: db.getDomainLayoutScope,
                 getConfig,
                 updateConfig,
                 addDiagram,

@@ -1,3 +1,6 @@
+import { useBusinessRoutes } from '../business-routing-context';
+import { adaptBusinessRoute, routePath } from '@/lib/business-map-routing';
+import { nearestHorizontalSides } from '@/lib/table-visible-fields';
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import type { Edge, EdgeProps } from '@xyflow/react';
@@ -250,38 +253,66 @@ const RelationshipEdgeContent: React.FC<RelationshipEdgeContentProps> =
             const targetLeftX = targetX - 1;
             const targetRightX = targetX + targetWidth + 10;
 
-            const { sourceSide, targetSide } = useMemo(() => {
-                const distances = {
-                    leftToLeft: Math.abs(sourceLeftX - targetLeftX),
-                    leftToRight: Math.abs(sourceLeftX - targetRightX),
-                    rightToLeft: Math.abs(sourceRightX - targetLeftX),
-                    rightToRight: Math.abs(sourceRightX - targetRightX),
-                };
-
-                const minDistance = Math.min(
-                    distances.leftToLeft,
-                    distances.leftToRight,
-                    distances.rightToLeft,
-                    distances.rightToRight
+            const planned = useBusinessRoutes().get(id);
+            const computedSides = useMemo(() => {
+                return nearestHorizontalSides(
+                    sourceLeftX,
+                    sourceRightX,
+                    targetLeftX,
+                    targetRightX
                 );
-
-                const minDistanceKey = Object.keys(distances).find(
-                    (key) =>
-                        distances[key as keyof typeof distances] === minDistance
-                ) as keyof typeof distances;
-
-                switch (minDistanceKey) {
-                    case 'leftToRight':
-                        return { sourceSide: 'left', targetSide: 'right' };
-                    case 'rightToLeft':
-                        return { sourceSide: 'right', targetSide: 'left' };
-                    case 'rightToRight':
-                        return { sourceSide: 'right', targetSide: 'right' };
-                    default:
-                        return { sourceSide: 'left', targetSide: 'left' };
-                }
             }, [sourceLeftX, sourceRightX, targetLeftX, targetRightX]);
 
+            const { sourceSide, targetSide } = planned ?? computedSides;
+            const routeOffset = planned
+                ? Math.max(
+                      Math.abs(
+                          (sourceSide === 'left' ? sourceLeftX : sourceRightX) -
+                              planned.points[0].x
+                      ),
+                      Math.abs(sourceY - planned.points[0].y),
+                      Math.abs(
+                          (targetSide === 'left' ? targetLeftX : targetRightX) -
+                              planned.points.at(-1)!.x
+                      ),
+                      Math.abs(targetY - planned.points.at(-1)!.y)
+                  )
+                : undefined;
+            const plannedPoints = useMemo(
+                () =>
+                    planned
+                        ? adaptBusinessRoute(
+                              planned,
+                              {
+                                  x: Math.round(
+                                      sourceSide === 'left'
+                                          ? sourceLeftX
+                                          : sourceRightX
+                                  ),
+                                  y: Math.round(sourceY),
+                              },
+                              {
+                                  x: Math.round(
+                                      targetSide === 'left'
+                                          ? targetLeftX
+                                          : targetRightX
+                                  ),
+                                  y: Math.round(targetY),
+                              }
+                          )
+                        : undefined,
+                [
+                    planned,
+                    sourceSide,
+                    targetSide,
+                    sourceLeftX,
+                    sourceRightX,
+                    targetLeftX,
+                    targetRightX,
+                    sourceY,
+                    targetY,
+                ]
+            );
             const edgePath = useMemo(() => {
                 // Round values to prevent tiny changes from triggering recalculation
                 const roundedSourceX = Math.round(
@@ -293,6 +324,7 @@ const RelationshipEdgeContent: React.FC<RelationshipEdgeContentProps> =
                 const roundedSourceY = Math.round(sourceY);
                 const roundedTargetY = Math.round(targetY);
 
+                if (plannedPoints) return routePath(plannedPoints);
                 const [path] = getSmoothStepPath({
                     sourceX: roundedSourceX,
                     sourceY: roundedSourceY,
@@ -307,6 +339,7 @@ const RelationshipEdgeContent: React.FC<RelationshipEdgeContentProps> =
                 });
                 return path;
             }, [
+                plannedPoints,
                 sourceLeftX,
                 sourceRightX,
                 targetLeftX,
@@ -383,6 +416,10 @@ const RelationshipEdgeContent: React.FC<RelationshipEdgeContentProps> =
                 <>
                     <path
                         id={id}
+                        data-business-route-offset={routeOffset}
+                        data-business-route={
+                            plannedPoints ? 'planned' : 'fallback'
+                        }
                         d={edgePath}
                         markerStart={`url(#${sourceMarker})`}
                         markerEnd={`url(#${targetMarker})`}

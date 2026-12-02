@@ -589,6 +589,21 @@ export const ChartDBProvider: React.FC<
 
             setTables(updateTables);
 
+            // Memory is already updated. Keep recovery available even if a
+            // persistence call rejects (or throws before returning a promise).
+            if (options.updateHistory) {
+                addUndoAction({
+                    action: 'updateTablesState',
+                    redoData: { tables: updatedTables },
+                    undoData: {
+                        tables: prevTables,
+                        relationships: relationshipsToRemove,
+                        dependencies: dependenciesToRemove,
+                    },
+                });
+                resetRedoStack();
+            }
+
             if (tablesToDelete.length > 0) {
                 events.emit({
                     action: 'remove_tables',
@@ -607,6 +622,9 @@ export const ChartDBProvider: React.FC<
                     db.putTable({
                         diagramId,
                         table: updatedTable,
+                        settleDomainPending:
+                            options.updateHistory ||
+                            options.forceOverride === true,
                     })
                 );
             }
@@ -634,19 +652,6 @@ export const ChartDBProvider: React.FC<
             );
 
             await Promise.all(promises);
-
-            if (options.updateHistory) {
-                addUndoAction({
-                    action: 'updateTablesState',
-                    redoData: { tables: updatedTables },
-                    undoData: {
-                        tables: prevTables,
-                        relationships: relationshipsToRemove,
-                        dependencies: dependenciesToRemove,
-                    },
-                });
-                resetRedoStack();
-            }
         },
         [
             db,
