@@ -30,6 +30,13 @@ const env = {
 const run = (...args) =>
     execFileSync(process.execPath, [cli, ...args], { env, encoding: 'utf8' });
 let child;
+const waitForChildExit = () =>
+    child.exitCode !== null || child.signalCode !== null
+        ? Promise.resolve(true)
+        : once(child, 'exit', { signal: AbortSignal.timeout(10000) }).then(
+              () => true,
+              () => false
+          );
 try {
     // These modules must resolve from the extracted archive, not source tools
     // or node_modules. Importing does not replay SQL or call an AI provider.
@@ -143,8 +150,9 @@ try {
     assert.equal((await post({ action: 'clear' })).status, 200);
     assert.equal(JSON.parse(run('diagnostics', 'export')).records.length, 0);
     // Use the public safe-stop protocol so the wrapper and child both exit.
+    const exited = waitForChildExit();
     run('stop');
-    await once(child, 'exit');
+    assert.ok(await exited, 'Extracted CLI did not exit after safe stop.');
     console.log(
         'Extracted diagnostics: CLI, safe error export, browser bootstrap/MIME, API origin/destination guards, persistence, clear and safe stop passed without node_modules or external reporting.'
     );
@@ -157,9 +165,16 @@ try {
             /* Retain the original smoke failure. */
         }
         if (child.exitCode === null && child.signalCode === null) {
-            const exited = once(child, 'exit');
+            const exited = waitForChildExit();
             child.kill('SIGTERM');
-            await exited;
+            if (!(await exited)) {
+                const killed = waitForChildExit();
+                child.kill('SIGKILL');
+                assert.ok(
+                    await killed,
+                    'Owned smoke CLI did not exit after termination.'
+                );
+            }
         }
     }
     rmSync(state, { recursive: true, force: true });

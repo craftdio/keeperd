@@ -9,6 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       # The production Vite build exceeds Node's default ~2 GB heap on the
       # hosted Ubuntu runner. Keep this explicit so the PR and release paths
