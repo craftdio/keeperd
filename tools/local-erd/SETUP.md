@@ -131,9 +131,9 @@ The original directory is preserved. See [development](../../CONTRIBUTING.md) an
 <details>
 <summary>Release workflow (maintainers)</summary>
 
-This private development repository validates release candidates in CI. Product versions come from `KEEPERD_VERSION`, independently of ChartDB's `package.json` version. Verified source snapshots are promoted to [craftdio/keeperd](https://github.com/craftdio/keeperd), where release tags, prebuilt bundles, and checksums are published.
+This repository publishes KeepERD releases from `main`. Product versions come from `KEEPERD_VERSION`, independently of ChartDB's `package.json` version. After validation, push a matching `vX.Y.Z` tag for a commit on `main`; the release workflow checks the version, release notes, main-branch ancestry, tests, bundle and checksum before publishing. Update the Homebrew formula separately after the release is available.
 
-The release bundle does not include Node. The [Homebrew formula](https://github.com/craftdio/homebrew-keeperd) supplies KeepERD's exact runtime privately; it does not replace the system Node. After publishing a release, follow the tap's [formula update workflow](https://github.com/craftdio/homebrew-keeperd#maintainers). See the [Homebrew promotion tools](../homebrew/README.md) for dependency policy and validation.
+The release bundle does not include Node. The [Homebrew formula](https://github.com/craftdio/homebrew-keeperd) supplies KeepERD's exact runtime privately; it does not replace the system Node. After publishing a release, follow the tap's [formula update workflow](https://github.com/craftdio/homebrew-keeperd#maintainers). See the [release workflow](../../.github/workflows/release.yml) for publishing checks and the [Homebrew promotion tools](../homebrew/README.md) for dependency policy and validation.
 
 </details>
 
