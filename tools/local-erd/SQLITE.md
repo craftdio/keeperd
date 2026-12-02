@@ -4,7 +4,7 @@
 
 KeepERD saves ERDs, layouts, colors, Areas, notes, filters, and recovery backups to a **local SQLite file**. There is no SQLite server, database account, or cloud storage to configure.
 
-The selected schema engine runs separately in a temporary Docker container during Sync (PostgreSQL 17 by default). This also applies to SQLite schema replay: its temporary database is isolated from the workspace file. KeepERD does not require a production database connection. See [supported engines](README.md#supported-schema-inputs).
+The detected or explicitly selected schema engine runs separately in a temporary Docker container during Sync. If the engine is uncertain, Sync asks for a choice before starting a container. This also applies to SQLite schema replay: its temporary database is isolated from the workspace file. KeepERD does not require a production database connection. See [supported engines](README.md#supported-schema-inputs).
 
 ## Where your data lives
 
