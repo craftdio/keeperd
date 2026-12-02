@@ -2,9 +2,9 @@
 
 [Setup](SETUP.md) · [Usage](README.md) · [Development](../../CONTRIBUTING.md)
 
-KeepERD automatically reports new unexpected errors to the maintainer's [Sentry project](https://eunjin-woo.sentry.io/projects/keeperd/) using its packaged public ingestion DSN. There is no consent checkbox or reporting toggle. Legacy consent settings are ignored; upgrading a configured installation activates this behavior. Earlier local records are never uploaded automatically.
+KeepERD automatically reports new unexpected errors to the maintainer's Sentry project using its packaged public ingestion DSN. There is no consent checkbox or reporting toggle. Legacy consent settings are ignored; upgrading a configured installation activates this behavior. Earlier local records are never uploaded automatically.
 
-Available in KeepERD0.1.8. The packaged DSN is a public event-ingestion address, not a management token. No Sentry management token or AI API key is distributed. Discord integration is managed separately.
+Available in KeepERD 0.1.8. The packaged DSN is a public event-ingestion address, not a management token. No Sentry management token or AI API key is distributed. Discord integration is managed separately.
 
 ## Inspection controls
 
@@ -75,7 +75,7 @@ The local API retains Host/Origin/fetch-site checks, the mutation header, a 2 Ki
 
 ## Sentry IP handling and verification
 
-The maintainer configured `eunjin-woo/keeperd` with client-IP scrubbing, default sensitive-data scrubbing, and JavaScript/source-map fetching disabled. **IP scrubbing alone does not remove location:** [Sentry's documentation](https://docs.sentry.io/security-legal-pii/scrubbing/server-side-scrubbing/) states that location is extracted even when IP storage is disabled. An earlier test confirmed that its event still contained city/region/country information.
+The maintainer configured the reporting project with client-IP scrubbing, default sensitive-data scrubbing, and JavaScript/source-map fetching disabled. **IP scrubbing alone does not remove location:** [Sentry's documentation](https://docs.sentry.io/security-legal-pii/scrubbing/server-side-scrubbing/) states that location is extracted even when IP storage is disabled. An earlier test confirmed that its event still contained city/region/country information.
 
 The current [advanced scrubbing](https://docs.sentry.io/security-legal-pii/scrubbing/advanced-datascrubbing/) rules retain only the Sentry-derived `user.geo.country_code`, `user.geo.city`, `user.geo.region` and `user.geo.subdivision` fields while removing other user and geographic values. The `anything`/`remove` rule uses `$user.* && !$user.geo`, `$user.data.**`, and `$user.geo.* && !$user.geo.country_code && !$user.geo.city && !$user.geo.region && !$user.geo.subdivision`. Boolean exclusions preserve only those four geography fields without making IP or identity fields safe-listed. Empty/null user containers can remain in the API representation. Settings affect new events, not earlier test events. Do not infer anonymous transport: Sentry receives the network connection IP. These event settings and event read-backs do not establish whether Sentry's infrastructure/access/abuse logs retain it, or certify a legal basis for collection or overseas processing.
 

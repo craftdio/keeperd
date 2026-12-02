@@ -21,7 +21,7 @@ Use the repository/branch title in the editor to switch inputs. Refresh actions 
 
 ## Supported schema inputs
 
-For automatic sanitized error reporting, safe server error details, local diagnostic inspection and Sentry country/city/region enrichment and IP/identity scrubbing, see [error diagnostics](DIAGNOSTICS.md). KeepERD0.1.8 includes the public ingestion destination; installing users do not need a Sentry environment variable. Discord integration is managed separately.
+For automatic sanitized error reporting, safe server error details, local diagnostic inspection and Sentry country/city/region enrichment and IP/identity scrubbing, see [error diagnostics](DIAGNOSTICS.md). KeepERD 0.1.8 includes the public ingestion destination; installing users do not need a Sentry environment variable. Discord integration is managed separately.
 
 **Workspace storage is SQLite. Schema replay uses an isolated temporary database container.** You do not install a database server or connect KeepERD to your production database.
 
