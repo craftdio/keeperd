@@ -15,6 +15,7 @@ export default defineConfig({
             ...configDefaults.exclude,
             '**/.local-erd/**',
             'tools/local-erd/**/*.test.mjs',
+            'tools/homebrew/**/*.test.mjs',
         ],
         coverage: {
             reporter: ['text', 'json', 'html'],

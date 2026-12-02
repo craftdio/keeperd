@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { writeBuildMarker } from './build-state.mjs';
 import { assertKeeperdVersion } from './keeperd-version.mjs';
+import { sentryTarget } from './diagnostics.mjs';
 
 const root = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -29,10 +30,21 @@ const requiredEntries = [
     'KEEPERD_VERSION',
     'src/lib/local-branch-merge.ts',
     'src/lib/repository-layout.ts',
+    'src/lib/data/sql-import/sql-dialect.js',
     'LICENSE',
     'NOTICE',
 ];
 const requiredRuntimeTools = [
+    'domain-layout.mjs',
+    'domain-layout-prompt.mjs',
+    'domain-layout-semantics.js',
+    'ai-api.mjs',
+    'ai-execution.mjs',
+    'ai-cli.mjs',
+    'ai-connections.mjs',
+    'ai-errors.mjs',
+    'ai-key-store.mjs',
+
     'node-runtime.mjs',
     'index.html',
     'library.html',
@@ -40,13 +52,27 @@ const requiredRuntimeTools = [
     'stop-control.mjs',
     'open-browser.mjs',
     'database-engines.js',
+    'database-detection.mjs',
+    'sql-database-detection.mjs',
     'database-replay.mjs',
+    'atlas-replay.mjs',
+    'flyway-config.mjs',
+    'alembic-replay.mjs',
+    'sync-errors.mjs',
     'metadata-normalize.mjs',
     'metadata-queries.mjs',
+    'diagnostics.mjs',
+    'diagnostics-error.mjs',
+    'diagnostics-schema.js',
+    'diagnostics-api.mjs',
+    'diagnostics-cli.mjs',
+    'diagnostics-browser.js',
+    'diagnostics-config.json',
 ];
 
 const isRuntimeTool = (name) =>
-    /\.(?:html|mjs|js|sql)$/.test(name) &&
+    (/\.(?:html|mjs|js|sql)$/.test(name) ||
+        name === 'diagnostics-config.json') &&
     !/\.test\.(?:mjs|js)$/.test(name) &&
     name !== 'generate-metadata-queries.mjs';
 
@@ -183,6 +209,22 @@ function assertBundleInputs(projectRoot) {
         if (!existsSync(path.join(projectRoot, relativePath)))
             throw new Error(`Release bundle input is missing: ${relativePath}`);
     }
+    const config = JSON.parse(
+        readFileSync(
+            path.join(projectRoot, 'tools/local-erd/diagnostics-config.json'),
+            'utf8'
+        )
+    );
+    if (
+        !config ||
+        Array.isArray(config) ||
+        Object.keys(config).length !== 1 ||
+        !Object.hasOwn(config, 'sentryDsn') ||
+        (config.sentryDsn !== null && !sentryTarget(config.sentryDsn))
+    )
+        throw new Error(
+            'Diagnostics configuration must contain only a public HTTPS sentryDsn or null.'
+        );
 }
 
 export function createReleaseBundle({
