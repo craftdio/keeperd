@@ -46,7 +46,10 @@ test('reads Atlas schema blocks, static src lists and relative paths without run
         'backend/schema/roles.sql': 'CREATE TABLE roles(id bigint);',
         'backend/migrations/01.sql': 'DO NOT REPLAY MIGRATIONS',
     };
-    const result = source(files);
+    const result = source(
+        files,
+        'atlas:atlas-schema:backend/schema/roles.sql|backend/schema/users.sql'
+    );
     assert.deepEqual(result.files, [
         'backend/schema/roles.sql',
         'backend/schema/users.sql',
@@ -248,4 +251,85 @@ test('applies migration direction guards to the legacy standard path too', () =>
             }),
         { code: 'SCHEMA_CONFIGURATION_MISSING' }
     );
+});
+
+test('groups a linked Atlas project, defaults to native versioned replay and preserves explicit declaration', () => {
+    const files = {
+        'atlas.hcl':
+            'env "ci" {src="file://db/schema" migration {dir="file://db/migration"}} env "prod" {migration {dir="file://db/migration"}}',
+        'db/schema/users.sql': table,
+        'db/migration/001.sql': table,
+        'db/migration/atlas.sum': 'h1:fixture',
+    };
+    const result = source(files);
+    expectAtlas(result);
+    assert.equal(result.kind, 'sql-migrations');
+    assert.equal(result.atlas.mode, 'versioned');
+    assert.ok(result.files.includes('db/migration/atlas.sum'));
+    const declared = source(files, 'atlas:atlas-schema:db/schema');
+    assert.equal(declared.atlas.mode, 'declarative');
+    assert.equal(isSchemaInputFile('db/migration/atlas.sum'), true);
+    const withoutChecksum = { ...files };
+    delete withoutChecksum['db/migration/atlas.sum'];
+    assert.ok(
+        candidates(withoutChecksum).some((choice) =>
+            /atlas.sum/.test(choice.problem ?? '')
+        )
+    );
+    const separate = {
+        ...files,
+        'atlas.hcl':
+            files['atlas.hcl'] + ' env "other" {src="file://other.sql"}',
+        'other.sql': table,
+    };
+    assert.equal(candidates(separate).length, 2);
+});
+function expectAtlas(result) {
+    assert.equal(result.runner, 'atlas');
+}
+
+test('explicit input discovery offers both linked Atlas bases even when versioned is the automatic default', () => {
+    const files = {
+        'atlas.hcl':
+            'env "ci" {src="file://db/schema" migration {dir="file://db/migration"}}',
+        'db/schema/users.sql': table,
+        'db/migration/001.sql': table,
+        'db/migration/atlas.sum': 'h1:fixture',
+    };
+    assert.throws(
+        () => source(files, 'choose'),
+        (error) =>
+            error.code === 'SCHEMA_SELECTION_REQUIRED' &&
+            error.candidates.length === 2
+    );
+});
+
+test('rejects unsupported Atlas migration formats and preserves every SQL file for native checksums', () => {
+    for (const format of ['flyway', 'golang-migrate', 'var.format'])
+        assert.throws(
+            () =>
+                source({
+                    'atlas.hcl': `env "prod" {migration {dir="file://migrations" format=${format}}}`,
+                    'migrations/V1__base.sql': table,
+                    'migrations/atlas.sum': 'h1:fixture',
+                }),
+            { code: 'SCHEMA_RUNNER_UNSUPPORTED' }
+        );
+    const result = source({
+        'atlas.hcl': 'env "prod" {migration {dir="file://migrations"}}',
+        'migrations/001.sql': table,
+        'migrations/002.down.sql': '-- meaningful native file',
+        'migrations/atlas.sum': 'h1:fixture',
+    });
+    assert.ok(result.files.includes('migrations/002.down.sql'));
+});
+test('keeps Atlas links across environments referring to the same declaration id', () => {
+    const result = source({
+        'atlas.hcl':
+            'env "ci" {src="file://schema" migration {dir="file://migrations"}} env "local" {src="file://schema"}',
+        'schema/users.sql': table,
+        'migrations/001.sql': table,
+        'migrations/atlas.sum': 'h1:fixture',
+    });
+    assert.equal(result.atlas.mode, 'versioned');
 });

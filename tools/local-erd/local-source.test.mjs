@@ -27,6 +27,85 @@ import {
 } from './local-source.mjs';
 import { mergeSnapshots } from './branches.mjs';
 
+test('captures nested engine configs consistently and detects config-only worktree edits', () => {
+    const compose = (image) => `services:\n  db:\n    image: ${image}\n`;
+    const configs = [
+        [
+            'drizzle.config.ts',
+            'export default {dialect:"postgresql"};',
+            'export default {dialect:"sqlite"};',
+            'sqlite',
+        ],
+        [
+            'knexfile.js',
+            'module.exports={client:"pg"};',
+            'module.exports={client:"sqlite3"};',
+            'sqlite',
+        ],
+        ...[
+            'compose.yml',
+            'compose.yaml',
+            'docker-compose.yml',
+            'docker-compose.yaml',
+            'compose.override.yml',
+            'compose.override.yaml',
+            'docker-compose.override.yml',
+            'docker-compose.override.yaml',
+        ].map((name) => [
+            name,
+            compose('postgres:17'),
+            compose('mysql:8.4'),
+            'mysql',
+        ]),
+        [
+            'prisma/schema.prisma',
+            'datasource db {provider="postgresql"}',
+            'datasource db {provider="sqlite"}',
+            'sqlite',
+        ],
+    ];
+    for (const [name, initial, changed, engine] of configs)
+        fixture(({ repo, git, write }) => {
+            git('rm', 'db/migration/001.sql');
+            const config = `services/api/${name}`;
+            write(
+                'services/api/db/schema/users.sql',
+                'CREATE TABLE users(id int);'
+            );
+            write(config, initial);
+            git('add', '.');
+            git('commit', '-m', 'nested engine configuration');
+            const committed = captureLocalSource(repo, 'main', 'commit');
+            const working = captureLocalSource(repo, 'main', 'worktree');
+            assert.equal(working.files.has(config), true, name);
+            assert.deepEqual(
+                working.schemaSource.databaseDetection,
+                committed.schemaSource.databaseDetection,
+                name
+            );
+            assert.deepEqual(working.schemaSource.databaseDetection.engines, [
+                'postgresql',
+            ]);
+            write(config, changed);
+            assert.equal(
+                localBranchDetails(repo).branches.find(
+                    ({ name }) => name === 'main'
+                ).hasWorkingChanges,
+                true
+            );
+            assert.deepEqual(
+                captureLocalSource(repo, 'main', 'worktree').schemaSource
+                    .databaseDetection.engines,
+                [engine]
+            );
+            assert.deepEqual(
+                captureLocalCommit(repo, committed.sha).schemaSource
+                    .databaseDetection.engines,
+                ['postgresql']
+            );
+        });
+});
+
 function fixture(run) {
     const root = mkdtempSync(path.join(tmpdir(), 'chartdb-local-source-'));
     const git = (...args) =>
@@ -325,11 +404,24 @@ test('local init skips gh authentication and reuses its local snapshot', () =>
     fixture(({ root, write, repo }) => {
         const tools = path.join(root, 'tools/local-erd');
         mkdirSync(tools, { recursive: true });
+        mkdirSync(path.join(root, 'src/lib/data/sql-import'), {
+            recursive: true,
+        });
+        copyFileSync(
+            new URL(
+                '../../src/lib/data/sql-import/sql-dialect.js',
+                import.meta.url
+            ),
+            path.join(root, 'src/lib/data/sql-import/sql-dialect.js')
+        );
         for (const file of [
             'init.mjs',
             'branches.mjs',
             'local-source.mjs',
             'schema-replay.mjs',
+            'flyway-config.mjs',
+            'database-detection.mjs',
+            'sql-database-detection.mjs',
             'database-engines.js',
             'sync-errors.mjs',
             'git-credentials.mjs',
@@ -396,18 +488,36 @@ test('local replay publishes isolated commit/worktree snapshots and preserves al
     fixture(({ root, write, repo, git }) => {
         const tools = path.join(root, 'tools/local-erd');
         mkdirSync(tools, { recursive: true });
+        mkdirSync(path.join(root, 'src/lib/data/sql-import'), {
+            recursive: true,
+        });
+        copyFileSync(
+            new URL(
+                '../../src/lib/data/sql-import/sql-dialect.js',
+                import.meta.url
+            ),
+            path.join(root, 'src/lib/data/sql-import/sql-dialect.js')
+        );
         for (const file of [
             'sync.mjs',
             'database-replay.mjs',
             'metadata-normalize.mjs',
             'metadata-queries.mjs',
             'alembic-replay.mjs',
+            'atlas-replay.mjs',
             'airflow-replay.mjs',
             'atomic-publish.mjs',
             'branches.mjs',
             'cli-command.mjs',
             'local-source.mjs',
             'schema-replay.mjs',
+            'flyway-config.mjs',
+            'database-detection.mjs',
+            'sql-database-detection.mjs',
+            'diagnostics.mjs',
+            'diagnostics-error.mjs',
+            'diagnostics-schema.js',
+            'keeperd-version.mjs',
             'database-engines.js',
             'sync-errors.mjs',
             'git-credentials.mjs',
@@ -465,6 +575,7 @@ test('local replay publishes isolated commit/worktree snapshots and preserves al
                     path.join(tools, 'sync.mjs'),
                     `--local=${repo.id}`,
                     '--branch=main',
+                    '--database=postgresql',
                     ...args,
                 ],
                 {
@@ -611,3 +722,43 @@ test('passes an explicit choice through local commit and worktree captures', () 
             2
         );
     }));
+
+test('worktree and committed capture reject all named Java/Kotlin Flyway variants consistently', () => {
+    for (const language of ['java', 'kotlin'])
+        for (const extension of ['java', 'kt'])
+            fixture(({ repo, git, write }) => {
+                git('rm', 'db/migration/001.sql');
+                write(
+                    'src/main/resources/application.yml',
+                    'spring:\n  flyway:\n    schemas: app\n'
+                );
+                write(
+                    'src/main/resources/db/migration/V1__init.sql',
+                    'CREATE TABLE users(id int);'
+                );
+                git('add', '.');
+                git('commit', '-m', 'Spring SQL input');
+                const input = captureLocalSource(repo, 'main', 'worktree');
+                assert.equal(input.schemaSource.kind, 'flyway');
+                const name = `src/main/${language}/db/migration/V2__custom.${extension}`;
+                write(name, 'not executed');
+                const reject = (error) =>
+                    error.code === 'SCHEMA_CONFIGURATION_MISSING' &&
+                    /Java\/Kotlin/.test(error.message);
+                assert.throws(
+                    () => captureLocalSource(repo, 'main', 'worktree'),
+                    reject
+                );
+                assert.ok(
+                    localBranchDetails(repo).branches.find(
+                        (b) => b.name === 'main'
+                    ).hasWorkingChanges
+                );
+                git('add', name);
+                git('commit', '-m', 'compiled migration sentinel');
+                assert.throws(
+                    () => captureLocalSource(repo, 'main', 'commit'),
+                    reject
+                );
+            });
+});

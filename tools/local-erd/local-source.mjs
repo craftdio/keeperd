@@ -5,6 +5,7 @@ import path from 'node:path';
 import { canonicalRepository, validateBranch } from './branches.mjs';
 import { githubGitEnvironment } from './git-credentials.mjs';
 import {
+    schemaReplayFingerprint,
     isSchemaInputFile,
     schemaInputPaths,
     selectSchemaSource,
@@ -501,11 +502,7 @@ function capture(repo, branch, mode, selection) {
         repo.repositoryUrl,
         selection
     );
-    const fingerprint = hash(
-        JSON.stringify(
-            schemaSource.files.map((name) => [name, files.get(name)])
-        )
-    );
+    const fingerprint = schemaReplayFingerprint(schemaSource, files);
     return {
         sha,
         fingerprint,

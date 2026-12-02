@@ -1,9 +1,37 @@
+import { createHash } from 'node:crypto';
+import {
+    flywaySources,
+    isFlywayConfig,
+    isIncidentalMigrationConfig,
+} from './flyway-config.mjs';
 import { databaseTypeFromUrl } from './database-engines.js';
+import {
+    databaseConfigPaths,
+    detectDatabase,
+    isDatabaseConfigFile,
+} from './database-detection.mjs';
 
 // Git pathspecs collect only potential schema inputs, at any repository depth.
 export const schemaInputPaths = [
+    ...databaseConfigPaths,
     '*.sql',
     '*.hcl',
+    ...['java', 'kotlin'].flatMap((language) =>
+        ['java', 'kt'].flatMap((extension) =>
+            ['V*__*', 'R__*'].map(
+                (name) =>
+                    `:(glob)**/src/main/${language}/**/${name}.${extension}`
+            )
+        )
+    ),
+    '**/atlas.sum',
+    'atlas.sum',
+    '**/flyway.conf',
+    '**/flyway.toml',
+    'flyway.conf',
+    'flyway.toml',
+    ':(glob)**/application*.yml',
+    ':(glob)**/application*.yaml',
     'alembic.ini',
     '*/alembic/versions/*.py',
     'alembic/versions/*.py',
@@ -15,9 +43,21 @@ export const schemaInputPaths = [
 ];
 
 export function isSchemaInputFile(name) {
+    if (
+        isIncidentalMigrationConfig(name) &&
+        (isFlywayConfig(name) || /(?:^|\/)application[^/]*\.ya?ml$/.test(name))
+    )
+        return false;
     return (
         !ignoredSchemaPath.test(name) &&
-        (/\.(?:sql|hcl)$/.test(name) ||
+        (isDatabaseConfigFile(name) ||
+            isFlywayConfig(name) ||
+            /(?:^|\/)application(?:-[A-Za-z0-9_-]+)?\.ya?ml$/.test(name) ||
+            /(?:^|\/)atlas\.sum$/.test(name) ||
+            /\.(?:sql|hcl)$/.test(name) ||
+            /(?:^|\/)src\/main\/(?:java|kotlin)\/(?:[^/]+\/)*(?:V[^/]*__|R__)[^/]*\.(?:java|kt)$/.test(
+                name
+            ) ||
             /(?:^|\/)(?:alembic\.ini|Dockerfile|docker-compose\.yml|\.env\.example)$/.test(
                 name
             ) ||
@@ -39,7 +79,24 @@ const supportMessage = `현재 지원 방식: ${supportedSchemaMethods.join(', '
 
 export class SchemaReplayError extends Error {
     constructor(code, message, options) {
-        super(`${message} ${supportMessage}`, options);
+        super(
+            [
+                'SCHEMA_SELECTION_REQUIRED',
+                'SCHEMA_REPLAY_FAILED',
+                'SCHEMA_REPLAY_TIMEOUT',
+                'SCHEMA_RUNNER_AUTH_REQUIRED',
+                'SCHEMA_CHECKSUM_MISMATCH',
+                'SCHEMA_DEPENDENCY_MISSING',
+                'SCHEMA_RUNNER_UNSUPPORTED',
+                'SCHEMA_CONFIGURATION_MISSING',
+                'DATABASE_TYPE_MISMATCH',
+                'DATABASE_SELECTION_REQUIRED',
+                'DATABASE_TYPE_INVALID',
+            ].includes(code)
+                ? message
+                : `${message} ${supportMessage}`,
+            options
+        );
         this.code = code;
     }
 }
@@ -300,12 +357,12 @@ function schemaChoice(candidates, selection) {
             candidates.map((candidate) => [candidate.id, candidate])
         ).values(),
     ];
-    if (selection) {
+    if (selection && selection !== 'choose') {
         const selected = unique.find((candidate) => candidate.id === selection);
         if (selected && !selected.problem) return selected;
         if (selected?.problem)
             throw new SchemaReplayError(
-                'SCHEMA_CONFIGURATION_MISSING',
+                selected.problemCode ?? 'SCHEMA_CONFIGURATION_MISSING',
                 selected.problem
             );
         throw new SchemaReplayError(
@@ -315,7 +372,12 @@ function schemaChoice(candidates, selection) {
     }
     if (unique.length && unique.every((candidate) => candidate.problem)) {
         throw new SchemaReplayError(
-            'SCHEMA_CONFIGURATION_MISSING',
+            unique.every(
+                (candidate) =>
+                    candidate.problemCode === 'SCHEMA_RUNNER_UNSUPPORTED'
+            )
+                ? 'SCHEMA_RUNNER_UNSUPPORTED'
+                : 'SCHEMA_CONFIGURATION_MISSING',
             unique
                 .map(
                     (candidate) => `${candidate.evidence}: ${candidate.problem}`
@@ -323,7 +385,7 @@ function schemaChoice(candidates, selection) {
                 .join(' · ')
         );
     }
-    if (unique.length === 1) {
+    if (unique.length === 1 && selection !== 'choose') {
         return unique[0];
     }
     if (unique.length) {
@@ -393,102 +455,149 @@ function detectedSchemaSources(input) {
             );
             const sourceExpression =
                 schema?.attributes.get('src') ?? env.attributes.get('src');
-            const expression =
-                sourceExpression ?? migration?.attributes.get('dir');
-            const urls = staticStrings(expression);
-            const kind = sourceExpression ? 'atlas-schema' : 'sql-migrations';
-            const evidence = `${config} · ${env.labels[0] ?? 'env'}`;
-            const files = new Set();
-            const targets = [];
-            let problem;
-            if (!urls)
-                problem =
-                    '정적 file:// 스키마 경로를 해석할 수 없습니다. 변수·외부 프로그램·원격 입력은 자동 실행하지 않습니다.';
-            for (const url of urls ?? []) {
-                const relative = url.startsWith('file://')
-                    ? url.slice(7)
-                    : null;
-                if (
-                    !relative ||
-                    relative.startsWith('/') ||
-                    /[?%\\]/.test(relative) ||
-                    [...relative].some(
-                        (character) => character.charCodeAt(0) < 32
-                    )
-                ) {
+            const migrationExpression = migration?.attributes.get('dir');
+            for (const [mode, expression] of [
+                ...(sourceExpression
+                    ? [['declarative', sourceExpression]]
+                    : []),
+                ...(migrationExpression
+                    ? [['versioned', migrationExpression]]
+                    : []),
+                ...(!sourceExpression && !migrationExpression
+                    ? [['declarative', undefined]]
+                    : []),
+            ]) {
+                const urls = staticStrings(expression);
+                const kind =
+                    mode === 'declarative' ? 'atlas-schema' : 'sql-migrations';
+                const evidence = `${config} · ${env.labels[0] ?? 'env'}`;
+                const files = new Set();
+                const targets = [];
+                let problem;
+                let problemCode;
+                const formatExpression = migration?.attributes.get('format');
+                const format = !formatExpression
+                    ? 'atlas'
+                    : (staticStrings(formatExpression)?.[0] ??
+                      (formatExpression.length === 1
+                          ? formatExpression[0]
+                          : undefined));
+                if (mode === 'versioned' && format !== 'atlas') {
                     problem =
-                        '저장소 내부의 정적 file:// SQL 경로만 사용할 수 있습니다.';
-                    continue;
+                        '이 Atlas migration format은 아직 지원하지 않습니다. atlas 형식 또는 해당 도구의 공식 실행 설정을 선택하세요.';
+                    problemCode = 'SCHEMA_RUNNER_UNSUPPORTED';
                 }
-                const parts = `${root}${relative}`.split('/');
-                const normalized = [];
-                for (const part of parts) {
-                    if (part === '..') {
-                        if (!normalized.length) {
-                            problem = '스키마 경로가 저장소 밖을 가리킵니다.';
-                            break;
-                        }
-                        normalized.pop();
-                    } else if (part && part !== '.') normalized.push(part);
-                }
-                const target = normalized.join('/');
-                targets.push(target);
-                const matches = names.filter(
-                    (name) => name === target || name.startsWith(target + '/')
-                );
-                const sql = matches.filter((name) => name.endsWith('.sql'));
-                if (matches.some((name) => name.endsWith('.hcl')))
+                if (!urls)
                     problem =
-                        'Atlas HCL 스키마 재현은 아직 지원하지 않습니다. SQL 스키마 입력을 선택하세요.';
-                if (!sql.length)
-                    problem ??= `스키마 SQL을 찾지 못했습니다: ${target}`;
-                for (const name of sql) files.add(name);
-            }
-            let databaseType;
-            for (const attribute of ['dev', 'url']) {
-                const value = staticStrings(env.attributes.get(attribute))?.[0];
-                if (!value) continue;
-                const detected = databaseTypeFromUrl(value);
-                if (!detected) problem = '지원하지 않는 Atlas DB 종류입니다.';
-                else if (
-                    databaseType &&
-                    databaseType !== detected &&
-                    ![
-                        ['mysql', 'mariadb'],
-                        ['postgresql', 'cockroachdb'],
-                    ].some(
-                        (family) =>
-                            family.includes(databaseType) &&
-                            family.includes(detected)
+                        '정적 file:// 스키마 경로를 해석할 수 없습니다. 변수·외부 프로그램·원격 입력은 자동 실행하지 않습니다.';
+                for (const url of urls ?? []) {
+                    const relative = url.startsWith('file://')
+                        ? url.slice(7)
+                        : null;
+                    if (
+                        !relative ||
+                        relative.startsWith('/') ||
+                        /[?%\\]/.test(relative) ||
+                        [...relative].some(
+                            (character) => character.charCodeAt(0) < 32
+                        )
+                    ) {
+                        problem =
+                            '저장소 내부의 정적 file:// SQL 경로만 사용할 수 있습니다.';
+                        continue;
+                    }
+                    const parts = `${root}${relative}`.split('/');
+                    const normalized = [];
+                    for (const part of parts) {
+                        if (part === '..') {
+                            if (!normalized.length) {
+                                problem =
+                                    '스키마 경로가 저장소 밖을 가리킵니다.';
+                                break;
+                            }
+                            normalized.pop();
+                        } else if (part && part !== '.') normalized.push(part);
+                    }
+                    const target = normalized.join('/');
+                    targets.push(target);
+                    const matches = names.filter(
+                        (name) =>
+                            name === target || name.startsWith(target + '/')
+                    );
+                    const sql = matches.filter((name) => name.endsWith('.sql'));
+                    if (matches.some((name) => name.endsWith('.hcl')))
+                        problem =
+                            'Atlas HCL 스키마 재현은 아직 지원하지 않습니다. SQL 스키마 입력을 선택하세요.';
+                    if (!sql.length)
+                        problem ??= `스키마 SQL을 찾지 못했습니다: ${target}`;
+                    for (const name of sql) files.add(name);
+                }
+                let databaseType;
+                for (const attribute of ['dev', 'url']) {
+                    const value = staticStrings(
+                        env.attributes.get(attribute)
+                    )?.[0];
+                    if (!value) continue;
+                    const detected = databaseTypeFromUrl(value);
+                    if (!detected)
+                        problem = '지원하지 않는 Atlas DB 종류입니다.';
+                    else if (
+                        databaseType &&
+                        databaseType !== detected &&
+                        ![
+                            ['mysql', 'mariadb'],
+                            ['postgresql', 'cockroachdb'],
+                        ].some(
+                            (family) =>
+                                family.includes(databaseType) &&
+                                family.includes(detected)
+                        )
                     )
-                )
-                    problem = 'Atlas dev와 url의 DB 종류가 다릅니다.';
-                else databaseType ??= detected;
-            }
-            const sorted = [...files]
-                .filter(
-                    (name) =>
-                        kind !== 'sql-migrations' || !/\.down\.sql$/i.test(name)
-                )
-                .sort((a, b) =>
+                        problem = 'Atlas dev와 url의 DB 종류가 다릅니다.';
+                    else databaseType ??= detected;
+                }
+                const sorted = [...files].sort((a, b) =>
                     kind === 'sql-migrations'
                         ? a.localeCompare(b, 'en', { numeric: true })
                         : a.localeCompare(b)
                 );
-            candidates.push({
-                id: `atlas:${kind}:${targets.sort().join('|') || evidence}${databaseType && databaseType !== 'postgresql' ? `:${databaseType}` : ''}`,
-                kind,
-                ...(databaseType ? { databaseType } : {}),
-                label:
-                    kind === 'atlas-schema'
-                        ? 'Atlas 선언 스키마'
-                        : 'Atlas SQL 마이그레이션',
-                prefix: root,
-                path: urls?.join(' · ') ?? config,
-                files: sorted,
-                evidence,
-                ...(problem ? { problem } : {}),
-            });
+                if (mode === 'versioned') {
+                    if (targets.length !== 1)
+                        problem ??=
+                            'Atlas 마이그레이션은 디렉터리 하나를 선택하세요.';
+                    const checksum = `${targets[0]}/atlas.sum`;
+                    if (input.has(checksum)) sorted.push(checksum);
+                    else
+                        problem ??=
+                            'Atlas 마이그레이션 디렉터리에 atlas.sum이 없습니다. 공식 atlas migrate hash로 이력을 준비하세요.';
+                }
+                candidates.push({
+                    runner: 'atlas',
+                    atlas: {
+                        config,
+                        environment: env.labels[0] ?? 'env',
+                        mode,
+                        targets: [...targets],
+                        pairedSources: staticStrings(sourceExpression) ?? [],
+                        pairedMigrations:
+                            staticStrings(migrationExpression) ?? [],
+                    },
+                    id: `atlas:${kind}:${targets.sort().join('|') || evidence}${databaseType && databaseType !== 'postgresql' ? `:${databaseType}` : ''}`,
+                    kind,
+                    ...(databaseType ? { databaseType } : {}),
+                    label:
+                        kind === 'atlas-schema'
+                            ? 'Atlas 선언 스키마'
+                            : 'Atlas SQL 마이그레이션',
+                    prefix: root,
+                    path: urls?.join(' · ') ?? config,
+                    files: sorted,
+                    evidence,
+                    ...(problem
+                        ? { problem, ...(problemCode ? { problemCode } : {}) }
+                        : {}),
+                });
+            }
         }
     }
     for (const name of names.filter(
@@ -508,6 +617,9 @@ function detectedSchemaSources(input) {
                 'Atlas HCL 스키마 재현은 아직 지원하지 않습니다. SQL 스키마 입력이 필요합니다.',
         });
     }
+    candidates.push(
+        ...flywaySources(input).filter((candidate) => !candidate.disabled)
+    );
     const configuredFiles = new Set(
         candidates.flatMap((candidate) => candidate.files)
     );
@@ -628,13 +740,20 @@ export function selectSchemaSource(input, repositoryUrl = '', selection) {
             repositoryUrl,
             configuredAirflow
         );
-        return {
-            kind: 'airflow-metadata',
-            label: 'Airflow 메타 DB',
-            path: `Dockerfile · Airflow ${profile.airflowVersion}`,
-            files: configuredAirflow.files,
-            profile,
-        };
+        return schemaChoice(
+            [
+                {
+                    evidence: 'KeepERD 호환 프로필',
+                    id: `profile:airflow-metadata:${repositoryUrl.toLowerCase()}`,
+                    kind: 'airflow-metadata',
+                    label: 'Airflow 메타 DB',
+                    path: `Dockerfile · Airflow ${profile.airflowVersion}`,
+                    files: configuredAirflow.files,
+                    profile,
+                },
+            ],
+            selection
+        );
     }
     const configuredAlembic = alembicProfile(repositoryUrl);
     if (configuredAlembic) {
@@ -661,21 +780,31 @@ export function selectSchemaSource(input, repositoryUrl = '', selection) {
                         : []),
                 ].join(', ')}`
             );
-        return {
-            kind: 'alembic',
-            label: 'Alembic Python 마이그레이션',
-            prefix,
-            path: `${configuredAlembic.location}/*.py`,
-            files: [
-                configuredAlembic.config,
-                configuredAlembic.environment,
-                ...revisions,
+        return schemaChoice(
+            [
+                {
+                    evidence: 'KeepERD 호환 프로필',
+                    id: `profile:alembic:${repositoryUrl.toLowerCase()}`,
+                    kind: 'alembic',
+                    label: 'Alembic Python 마이그레이션',
+                    prefix,
+                    path: `${configuredAlembic.location}/*.py`,
+                    files: [
+                        configuredAlembic.config,
+                        configuredAlembic.environment,
+                        ...revisions,
+                    ],
+                    revisions,
+                    profile: configuredAlembic,
+                },
             ],
-            revisions,
-            profile: configuredAlembic,
-        };
+            selection
+        );
     }
-    const profile = flywayProfile(repositoryUrl);
+    const profile =
+        input instanceof Map && flywaySources(input).length > 0
+            ? null
+            : flywayProfile(repositoryUrl);
     if (profile) {
         const prefix = `${profile.location}/`;
         const files = names
@@ -690,14 +819,22 @@ export function selectSchemaSource(input, repositoryUrl = '', selection) {
                 'SCHEMA_CONFIGURATION_MISSING',
                 `${repositoryUrl}의 Flyway 설정 경로(${profile.location})에 V/R SQL 마이그레이션이 없습니다.`
             );
-        return {
-            kind: 'flyway',
-            label: 'Flyway SQL 마이그레이션',
-            prefix,
-            path: `${profile.location}/{V,R}*.sql`,
-            files,
-            profile,
-        };
+        return schemaChoice(
+            [
+                {
+                    evidence: 'KeepERD 호환 프로필',
+                    id: `profile:flyway:${repositoryUrl.toLowerCase()}`,
+                    kind: 'flyway',
+                    databaseType: 'postgresql',
+                    label: 'Flyway SQL 마이그레이션',
+                    prefix,
+                    path: `${profile.location}/{V,R}*.sql`,
+                    files,
+                    profile,
+                },
+            ],
+            selection
+        );
     }
 
     const definitions = [
@@ -786,8 +923,36 @@ export function selectSchemaSource(input, repositoryUrl = '', selection) {
                     ].includes(other.prefix)
             );
         });
-        const source = schemaChoice(preferred, selection);
-        if (source) return source;
+        const automatic = preferred.filter((candidate) => {
+            if (
+                candidate.runner !== 'atlas' ||
+                candidate.atlas.mode !== 'declarative' ||
+                candidate.problem
+            )
+                return true;
+            const paired = candidates.filter(
+                (other) =>
+                    other.runner === 'atlas' &&
+                    other.atlas.mode === 'versioned' &&
+                    !other.problem &&
+                    other.atlas.config === candidate.atlas.config &&
+                    candidates.some(
+                        (link) =>
+                            link.id === candidate.id &&
+                            link.atlas?.config === candidate.atlas.config &&
+                            link.atlas.pairedMigrations.includes(other.path)
+                    ) &&
+                    (!candidate.databaseType ||
+                        !other.databaseType ||
+                        candidate.databaseType === other.databaseType)
+            );
+            return new Set(paired.map((other) => other.id)).size !== 1;
+        });
+        const source = schemaChoice(
+            selection ? preferred : automatic,
+            selection
+        );
+        if (source) return detectDatabase(input, source);
     }
     for (const definition of input instanceof Map ? [] : definitions) {
         const files = names
@@ -798,9 +963,19 @@ export function selectSchemaSource(input, repositoryUrl = '', selection) {
             .sort();
         if (files.length) return { ...definition, files };
     }
+    const disabledFlyway =
+        input instanceof Map &&
+        flywaySources(input).find((source) => source.disabled);
+    if (disabledFlyway)
+        throw new SchemaReplayError(
+            'SCHEMA_CONFIGURATION_MISSING',
+            disabledFlyway.problem
+        );
     if (
-        names.some((name) =>
-            name.startsWith('src/main/resources/db/migration/')
+        names.some(
+            (name) =>
+                name.startsWith('src/main/resources/db/migration/') ||
+                /(?:^|\/)(?:V[^/]*__|R__)[^/]*\.sql$/i.test(name)
         )
     )
         throw new SchemaReplayError(
@@ -842,7 +1017,13 @@ export function flywayDockerArguments({
         `-url=jdbc:postgresql://${databaseHost}:5432/${database}`,
         '-user=postgres',
         '-password=',
-        '-locations=filesystem:/flyway/sql',
+        `-locations=${profile.locations ? profile.locations.map((location) => `filesystem:/flyway/sql/${location}`).join(',') : 'filesystem:/flyway/sql'}`,
+        ...Object.entries(profile.placeholders ?? {}).map(
+            ([name, value]) => `-placeholders.${name}=${value}`
+        ),
+        ...Object.entries(profile.options ?? {}).map(
+            ([name, value]) => `-${name}=${value}`
+        ),
         '-connectRetries=10',
         '-validateMigrationNaming=true',
         '-failOnMissingLocations=true',
@@ -851,4 +1032,26 @@ export function flywayDockerArguments({
         ...(profile.initSql ? [`-initSql=${profile.initSql}`] : []),
         'migrate',
     ];
+}
+
+// Execution identity is part of source_revision, including remote Git captures.
+// Keep credentials out of stored metadata; only a digest of resolved settings is returned.
+export function schemaReplayFingerprint(source, files) {
+    return createHash('sha256')
+        .update(
+            JSON.stringify({
+                contract: 2,
+                id: source.id ?? null,
+                kind: source.kind,
+                runner: source.runner ?? null,
+                databaseType: source.databaseType ?? null,
+                atlas: source.atlas
+                    ? { mode: source.atlas.mode, targets: source.atlas.targets }
+                    : null,
+                profile: source.profile ?? null,
+                files: source.files.map((name) => [name, files.get(name)]),
+            })
+        )
+        .digest('hex')
+        .slice(0, 24);
 }

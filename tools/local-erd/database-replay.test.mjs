@@ -28,8 +28,18 @@ test('detects all supported Atlas database engines without connecting to configu
                 ['schema.sql', 'CREATE TABLE users(id int);'],
             ])
         );
-        assert.equal(resolveDatabaseType(source), databaseType);
-        assert.equal(resolveDatabaseType(source, databaseType), databaseType);
+        assert.equal(source.databaseType, databaseType);
+        if (['postgresql', 'mysql', 'mariadb'].includes(databaseType)) {
+            assert.equal(resolveDatabaseType(source), databaseType);
+            assert.equal(
+                resolveDatabaseType(source, databaseType),
+                databaseType
+            );
+        } else {
+            assert.throws(() => resolveDatabaseType(source), {
+                code: 'SCHEMA_RUNNER_UNSUPPORTED',
+            });
+        }
         assert.throws(() => resolveDatabaseType(source, 'unknown'), {
             code: 'DATABASE_TYPE_INVALID',
         });
@@ -44,6 +54,32 @@ test('detects all supported Atlas database engines without connecting to configu
     assert.equal(
         resolveDatabaseType({ kind: 'atlas-schema' }, 'sqlite'),
         'sqlite'
+    );
+});
+
+test('rejects a manual engine that contradicts a single detected database before allocating a runtime', () => {
+    const source = {
+        id: 'sql:schema',
+        kind: 'atlas-schema',
+        path: 'db/schema.sql',
+        databaseDetection: {
+            status: 'detected',
+            engines: ['postgresql'],
+            evidence: [{ path: 'drizzle.config.ts', engines: ['postgresql'] }],
+        },
+    };
+    assert.equal(resolveDatabaseType(source), 'postgresql');
+    assert.equal(resolveDatabaseType(source, 'postgresql'), 'postgresql');
+    assert.throws(
+        () => resolveDatabaseType(source, 'mysql'),
+        (error) => {
+            assert.equal(error.code, 'DATABASE_TYPE_MISMATCH');
+            assert.match(error.message, /MySQL/);
+            assert.match(error.message, /PostgreSQL/);
+            assert.deepEqual(error.databaseDetection, source.databaseDetection);
+            assert.equal(error.schemaSelection, source.id);
+            return true;
+        }
     );
 });
 

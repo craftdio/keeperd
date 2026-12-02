@@ -1,3 +1,4 @@
+import { SchemaReplayError } from './schema-replay.mjs';
 export function alembicRunnerDockerfile(profile) {
     return `FROM ${profile.pythonImage}
 RUN pip install --no-cache-dir alembic==${profile.alembicVersion} SQLAlchemy==${profile.sqlalchemyVersion} psycopg2-binary==${profile.psycopgVersion}
@@ -111,3 +112,24 @@ export function alembicDockerArguments({
 
 export const alembicHeadRevisions = (output) =>
     output.trim().split('\n').filter(Boolean);
+
+export function alembicUpgradeCommand(heads) {
+    if (!heads.length)
+        throw new SchemaReplayError(
+            'SCHEMA_CONFIGURATION_MISSING',
+            'Alembic head를 찾지 못했습니다. revision 경로를 확인하세요. 기존 ERD는 유지됩니다.'
+        );
+    return ['upgrade', heads.length > 1 ? 'heads' : 'head'];
+}
+export function alembicReplayError(error) {
+    const dependency = /ModuleNotFoundError|ImportError/.test(
+        `${error.stderr ?? ''}`
+    );
+    return new SchemaReplayError(
+        dependency ? 'SCHEMA_DEPENDENCY_MISSING' : 'SCHEMA_REPLAY_FAILED',
+        dependency
+            ? 'Alembic revision이 요구하는 Python 모듈이 격리 실행기에 없습니다. KeepERD 실행 환경의 의존성을 설정해야 합니다. 원본 애플리케이션 env.py는 실행하지 않으며 기존 ERD는 유지됩니다.'
+            : 'Alembic revision 재현에 실패했습니다. revision 의존성과 PostgreSQL 호환성을 확인하세요. 기존 ERD는 유지됩니다.',
+        { cause: error }
+    );
+}

@@ -13,15 +13,66 @@ export function resolveDatabaseType(source, requested) {
         );
     const configured =
         source.databaseType ??
-        (['flyway', 'alembic', 'airflow-metadata'].includes(source.kind)
+        (['alembic', 'airflow-metadata'].includes(source.kind)
             ? 'postgresql'
             : undefined);
-    if (requested && configured && requested !== configured)
-        throw new SchemaReplayError(
+    const detected =
+        source.databaseDetection?.status === 'detected' &&
+        source.databaseDetection.engines.length === 1
+            ? source.databaseDetection.engines[0]
+            : undefined;
+    const expected = configured ?? detected;
+    if (requested && expected && requested !== expected) {
+        const error = new SchemaReplayError(
             'DATABASE_TYPE_MISMATCH',
-            `선택한 DB와 스키마 실행 설정의 DB(${databaseEngines[configured]})가 다릅니다.`
+            `DB 종류 불일치: 선택 ${databaseEngines[requested]}, ${configured ? '실행 설정' : '자동 감지'} ${databaseEngines[expected]}. ${databaseEngines[expected]}로 변경해 다시 Sync하세요. 기존 ERD는 유지됩니다.`
         );
-    return requested ?? configured ?? 'postgresql';
+        error.databaseDetection = configured
+            ? {
+                  status: 'detected',
+                  engines: [configured],
+                  evidence: [
+                      {
+                          path: source.path ?? source.label ?? source.kind,
+                          engines: [configured],
+                      },
+                  ],
+              }
+            : source.databaseDetection;
+        error.schemaSelection = source.id;
+        throw error;
+    }
+    const checked = (engine) => {
+        if (
+            source.runner === 'atlas' &&
+            !['postgresql', 'mysql', 'mariadb'].includes(engine)
+        )
+            throw new SchemaReplayError(
+                'SCHEMA_RUNNER_UNSUPPORTED',
+                '이 DB의 공식 Atlas 재현은 아직 지원하지 않습니다. 기존 ERD는 유지됩니다.'
+            );
+        if (source.kind === 'flyway' && engine !== 'postgresql')
+            throw new SchemaReplayError(
+                'SCHEMA_RUNNER_UNSUPPORTED',
+                '현재 Flyway 격리 실행기는 PostgreSQL만 지원합니다. 기존 ERD는 유지됩니다.'
+            );
+        return engine;
+    };
+    if (requested || configured) return checked(requested ?? configured);
+    if (detected) return checked(detected);
+    const error = new SchemaReplayError(
+        'DATABASE_SELECTION_REQUIRED',
+        source.databaseDetection?.status === 'ambiguous'
+            ? 'DB 종류를 하나로 확정하지 못했습니다. 사용할 스키마 DB 종류를 선택하세요.'
+            : 'DB 종류를 확실히 감지하지 못했습니다. 스키마 DB 종류를 한 번 선택하세요.'
+    );
+    error.databaseDetection = source.databaseDetection ?? {
+        status: 'unknown',
+        engines: [],
+        evidence: [],
+    };
+    error.schemaSelection = source.id;
+    throw error;
 }
 
 export const replayImages = {
@@ -417,6 +468,24 @@ export function createDatabaseRuntime({
                         );
                     await new Promise((resolve) => setTimeout(resolve, 1000));
                 }
+            }
+        },
+        connectionUrl(database) {
+            if (!/^[a-zA-Z0-9_-]+$/.test(database))
+                throw new Error('Invalid replay database name');
+            switch (databaseType) {
+                case 'postgresql':
+                    return `postgres://postgres@localhost:5432/${database}?sslmode=disable`;
+                case 'mysql':
+                case 'mariadb':
+                    return `${databaseType === 'mariadb' ? 'maria' : 'mysql'}://root:${encodeURIComponent(password)}@localhost:3306/${database}`;
+                case 'cockroachdb':
+                    return `crdb://root@localhost:26257/${database}?sslmode=disable`;
+                default:
+                    throw new SchemaReplayError(
+                        'SCHEMA_RUNNER_UNSUPPORTED',
+                        '이 DB의 공식 Atlas 재현은 아직 지원하지 않습니다. SQL 입력을 명시적으로 선택하세요.'
+                    );
             }
         },
         createDatabase(database) {
