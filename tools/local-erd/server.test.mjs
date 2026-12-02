@@ -19,17 +19,23 @@ import { registerLocalRepository } from './local-source.mjs';
 
 test(
     'local API registration, refs, validation, origin guard and source-isolated jobs work without gh',
-    { timeout: 15000 },
+    // This scenario starts multiple real Git/Node children and exercises both
+    // workspace and diagnostic APIs. Per-request responsiveness is asserted
+    // below; the whole-scenario budget also permits slower development hosts.
+    { timeout: 60000 },
     async () => {
         const root = mkdtempSync(path.join(tmpdir(), 'chartdb-local-api-'));
         let child;
         try {
             const tools = path.join(root, 'tools/local-erd');
             mkdirSync(tools, { recursive: true });
-            mkdirSync(path.join(root, 'src/lib'), { recursive: true });
+            mkdirSync(path.join(root, 'src/lib/data/sql-import'), {
+                recursive: true,
+            });
             for (const name of [
                 'local-branch-merge.ts',
                 'repository-layout.ts',
+                'data/sql-import/sql-dialect.js',
             ])
                 copyFileSync(
                     new URL('../../src/lib/' + name, import.meta.url),
@@ -38,6 +44,15 @@ test(
 
             for (const file of [
                 'server.mjs',
+                'domain-layout.mjs',
+                'ai-api.mjs',
+                'ai-execution.mjs',
+                'ai-cli.mjs',
+                'ai-connections.mjs',
+                'ai-errors.mjs',
+                'ai-key-store.mjs',
+                'domain-layout-prompt.mjs',
+                'domain-layout-semantics.js',
                 'node-runtime.mjs',
                 'workspace-store.mjs',
                 'layout-package.js',
@@ -50,6 +65,16 @@ test(
                 'local-branches.mjs',
                 'local-branches-worker.mjs',
                 'schema-replay.mjs',
+                'flyway-config.mjs',
+                'atlas-replay.mjs',
+                'database-detection.mjs',
+                'sql-database-detection.mjs',
+                'diagnostics.mjs',
+                'diagnostics-error.mjs',
+                'diagnostics-schema.js',
+                'keeperd-version.mjs',
+                'diagnostics-api.mjs',
+                'diagnostics-browser.js',
                 'database-engines.js',
                 'sync-errors.mjs',
                 'git-credentials.mjs',
@@ -71,7 +96,14 @@ test(
                 `import fs from 'node:fs';
 const choiceFile = new URL('../../choice.json', import.meta.url);
 const selection = process.argv.find(arg => arg.startsWith('--schema-source='));
-if (fs.existsSync(choiceFile) && !selection) {
+if (fs.existsSync(new URL('../../cancel.txt', import.meta.url))) process.kill(process.pid, 'SIGTERM');
+if (fs.existsSync(new URL('../../database-mismatch.json', import.meta.url))) {
+    console.error(JSON.stringify({code:'DATABASE_TYPE_MISMATCH', error:'선택 MySQL, 자동 감지 PostgreSQL', schemaSelection:'sql:atlas-schema:api/schema/', databaseDetection:{status:'detected',engines:['postgresql'],evidence:[{path:'drizzle.config.ts',engines:['postgresql']}]}}));
+    process.exitCode=1;
+} else if (fs.existsSync(new URL('../../database-choice.json', import.meta.url)) && !process.argv.includes('--database=mysql')) {
+    console.error(JSON.stringify({code:'DATABASE_SELECTION_REQUIRED', error:'DB 선택 필요', schemaSelection:'sql:atlas-schema:api/schema/', databaseDetection:{status:'ambiguous',engines:['mysql','postgresql'],evidence:[{path:'knexfile.js',engines:['mysql','postgresql']}]}}));
+    process.exitCode=1;
+} else if (fs.existsSync(choiceFile) && !selection) {
     console.error(JSON.stringify({code:'SCHEMA_SELECTION_REQUIRED', error:'스키마 선택 필요', candidates:[{id:'sql:atlas-schema:api/schema/',path:'api/schema/*.sql',files:1,evidence:'SQL 감지',label:'SQL 선언 스키마'}]}));
     process.exitCode=1;
 } else { fs.writeFileSync(new URL('../../arguments.json', import.meta.url), JSON.stringify(process.argv)); fs.writeFileSync(new URL('../../selection.txt', import.meta.url), selection ?? 'auto'); console.log('PROGRESS 90 captured local input'); }`
@@ -134,6 +166,10 @@ process.exit(child.status ?? 1);
                     CI: 'true',
                     LOCAL_ERD_PORT: '0',
                     KEEPERD_STATE_DIR: path.join(root, '.local-erd'),
+                    OPENAI_API_KEY: '',
+                    ANTHROPIC_API_KEY: '',
+                    GEMINI_API_KEY: '',
+                    KEEPERD_AI_CLI: '0',
                     PATH: `${wrapperDirectory}${path.delimiter}${process.env.PATH}`,
                 },
                 stdio: ['ignore', 'pipe', 'pipe'],
@@ -157,9 +193,101 @@ process.exit(child.status ?? 1);
                 );
             });
             const base = `http://localhost:${new URL(listeningUrl).port}`;
+            const diagnosticStatus = await fetch(`${base}/api/diagnostics`);
+            assert.equal(diagnosticStatus.status, 200);
+            assert.equal((await diagnosticStatus.json()).enabled, false);
+            const diagnosticPost = (input, headers = {}) =>
+                fetch(`${base}/api/diagnostics`, {
+                    method: 'POST',
+                    headers: { 'X-Local-ERD': 'sync', ...headers },
+                    body: JSON.stringify(input),
+                });
+            assert.equal(
+                (await diagnosticPost({ action: 'configure', enabled: true }))
+                    .status,
+                400
+            );
+            assert.equal(
+                (
+                    await diagnosticPost(
+                        { action: 'configure', enabled: false },
+                        { Origin: 'https://foreign.example' }
+                    )
+                ).status,
+                403
+            );
+            assert.equal(
+                (
+                    await diagnosticPost({
+                        action: 'browser',
+                        code: 'BROWSER_ERROR',
+                        errorType: 'TypeError',
+                        sql: 'private',
+                    })
+                ).status,
+                400
+            );
+            assert.equal(
+                (
+                    await diagnosticPost({
+                        action: 'browser',
+                        code: 'BROWSER_ERROR',
+                        errorType: '/Users/private/SECRET_SQL',
+                    })
+                ).status,
+                202
+            );
+            const diagnosticRecords = await (
+                await fetch(`${base}/api/diagnostics`)
+            ).json();
+            assert.equal(
+                diagnosticRecords.records[0].event.tags.error_type,
+                'Error'
+            );
+            assert.equal(
+                JSON.stringify(diagnosticRecords).includes('SECRET_SQL'),
+                false
+            );
+            const originalConfig = readFileSync(configFile, 'utf8');
+            writeFileSync(configFile, 'PRIVATE_DIAGNOSTIC_TOKEN');
+            try {
+                assert.equal((await fetch(`${base}/api/context`)).status, 500);
+                const records = (
+                    await (await fetch(`${base}/api/diagnostics`)).json()
+                ).records;
+                const event = records.find(
+                    ({ event }) => event.tags.code === 'SERVER_REQUEST_FAILED'
+                ).event;
+                assert.equal(event.contexts.diagnostic.http_status, 500);
+                assert.equal(event.exception.values[0].type, 'SyntaxError');
+                assert.equal(
+                    event.exception.values[0].value,
+                    'Invalid JSON input'
+                );
+                assert.ok(
+                    event.exception.values[0].stacktrace.frames.some(
+                        (frame) =>
+                            frame.filename === 'tools/local-erd/server.mjs'
+                    )
+                );
+                assert.equal(
+                    JSON.stringify(records).includes(
+                        'PRIVATE_DIAGNOSTIC_TOKEN'
+                    ),
+                    false
+                );
+                assert.equal(JSON.stringify(records).includes(root), false);
+            } finally {
+                writeFileSync(configFile, originalConfig);
+            }
+            assert.equal(
+                (await diagnosticPost({ action: 'clear' })).status,
+                200
+            );
             // Browser module imports must be served as JavaScript, never the
             // editor HTML fallback, by the actual packaged server route.
             for (const file of [
+                'diagnostics-browser.js',
                 'layout-package.js',
                 'layout-table-picker.js',
                 'workspace-selection.js',
@@ -352,6 +480,33 @@ process.exit(child.status ?? 1);
                 code: 'REQUEST_ORIGIN_REJECTED',
                 error: 'Local ERD 서버와 같은 브라우저 주소에서 요청하세요.',
             });
+            const aiConfig = await fetch(`${base}/api/ai/domain-layout`);
+            assert.equal(aiConfig.status, 200);
+            const aiStatus = await aiConfig.json();
+            assert.equal(aiStatus.configured, false);
+            assert.equal(typeof aiStatus.model, 'string');
+            assert.equal('apiKey' in aiStatus, false);
+            assert.equal(
+                (
+                    await fetch(`${base}/api/ai/domain-layout`, {
+                        headers: { Origin: 'https://evil.invalid' },
+                    })
+                ).status,
+                403
+            );
+            assert.equal(
+                (
+                    await fetch(`${base}/api/ai/domain-layout`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-Local-ERD': 'ai-layout',
+                        },
+                        body: '{}',
+                    })
+                ).status,
+                400
+            );
             assert.equal((await post({ path: 'relative' })).status, 400);
             const response = await post({ path: repo });
             assert.equal(response.status, 200);
@@ -458,12 +613,55 @@ process.exit(child.status ?? 1);
                 (await invalidDatabase.json()).code,
                 'DATABASE_TYPE_INVALID'
             );
+            writeFileSync(path.join(root, 'database-choice.json'), '{}');
+            assert.equal(
+                (await submit(ambiguous.candidates[0].id)).status,
+                202
+            );
+            const databaseChoice = await finish();
+            assert.equal(databaseChoice.status, 'selection-required');
+            assert.equal(databaseChoice.code, 'DATABASE_SELECTION_REQUIRED');
+            assert.equal(
+                databaseChoice.databaseDetection.evidence[0].path,
+                'knexfile.js'
+            );
+            assert.equal(
+                databaseChoice.schemaSelection,
+                ambiguous.candidates[0].id
+            );
             const engineJob = await fetch(
                 `${base}/api/sync?branch=main&local=${registered.id}&database=mysql&schema-source=${encodeURIComponent(ambiguous.candidates[0].id)}`,
                 { method: 'POST', headers: { 'X-Local-ERD': 'sync' } }
             );
             assert.equal(engineJob.status, 202);
             assert.equal((await finish()).status, 'success');
+            rmSync(path.join(root, 'database-choice.json'));
+            writeFileSync(path.join(root, 'database-mismatch.json'), '{}');
+            assert.equal(
+                (await submit(ambiguous.candidates[0].id)).status,
+                202
+            );
+            const mismatch = await finish();
+            assert.equal(mismatch.status, 'selection-required');
+            assert.equal(mismatch.code, 'DATABASE_TYPE_MISMATCH');
+            assert.deepEqual(mismatch.databaseDetection.engines, [
+                'postgresql',
+            ]);
+            assert.equal(mismatch.schemaSelection, ambiguous.candidates[0].id);
+            assert.match(mismatch.message, /MySQL.*PostgreSQL/);
+            rmSync(path.join(root, 'database-mismatch.json'));
+            writeFileSync(path.join(root, 'cancel.txt'), '');
+            assert.equal(
+                (await submit(ambiguous.candidates[0].id)).status,
+                202
+            );
+            assert.equal((await finish()).status, 'error');
+            assert.equal(
+                (await (await fetch(`${base}/api/diagnostics`)).json()).records
+                    .length,
+                0
+            );
+            rmSync(path.join(root, 'cancel.txt'));
             assert.ok(
                 JSON.parse(
                     readFileSync(path.join(root, 'arguments.json'), 'utf8')

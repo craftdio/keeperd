@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { createDiagnostics } from './diagnostics.mjs';
 import {
     diagramKey,
     repositoryKey,
@@ -33,25 +34,33 @@ import { acquireStateLock, StateLockError } from './state-lock.mjs';
 import { localCommand } from './cli-command.mjs';
 import { githubGitEnvironment } from './git-credentials.mjs';
 import {
+    schemaReplayFingerprint,
     flywayDockerArguments,
     isSchemaInputFile,
     SchemaReplayError,
 } from './schema-replay.mjs';
 import {
+    alembicUpgradeCommand,
+    alembicReplayError,
     alembicConfiguration,
     alembicDockerArguments,
     alembicEnvironment,
     alembicHeadRevisions,
     alembicRunnerDockerfile,
 } from './alembic-replay.mjs';
+import { replayAtlas } from './atlas-replay.mjs';
 import { airflowDockerArguments } from './airflow-replay.mjs';
-import { classifyGitError, SyncEnvironmentError } from './sync-errors.mjs';
+import {
+    classifyGitError,
+    SyncEnvironmentError,
+    runOwnedMigration,
+} from './sync-errors.mjs';
 import {
     createDatabaseRuntime,
     resolveDatabaseType,
 } from './database-replay.mjs';
 
-async function sync(state) {
+async function sync(state, diagnostics) {
     const configFile = path.join(state, 'config.json');
     if (!existsSync(configFile))
         throw new Error(
@@ -150,6 +159,7 @@ async function sync(state) {
                 args.some(
                     (argument) =>
                         argument.startsWith?.('redgate/flyway:') ||
+                        argument.startsWith?.('arigaio/atlas:') ||
                         argument.startsWith?.('apache/airflow:')
                 ) &&
                 /pull access denied|manifest unknown|tls handshake timeout|i\/o timeout|no such host/i.test(
@@ -193,6 +203,7 @@ async function sync(state) {
     const branches = selected.length
         ? [...new Set(selected.map((arg) => validateBranch(arg.slice(9))))]
         : ['develop', 'main'];
+    diagnostics.note({ stage: 'fetch' });
     if (!localRepo && !process.argv.includes('--offline')) {
         git(
             'fetch',
@@ -218,6 +229,7 @@ async function sync(state) {
         ?.slice(16);
     const schemaSelection =
         schemaSelectionArg === 'auto' ? undefined : schemaSelectionArg;
+    diagnostics.note({ stage: 'discover' });
     const captures = localRepo
         ? new Map(
               branches.map((b) => [
@@ -308,6 +320,7 @@ async function sync(state) {
                 : remoteComparisonBase(branch),
         ])
     );
+    diagnostics.note({ stage: 'discover' });
     const snapshots = [];
     // Validate every branch's engine before allocating any container.
     const engineTypes = new Map(
@@ -347,6 +360,25 @@ async function sync(state) {
         };
         const replayDatabase = (database, replayInput, progress) => {
             const { schemaSource } = replayInput;
+            if (schemaSource.runner === 'atlas') {
+                const workspace = mkdtempSync(path.join(state, 'atlas-'));
+                try {
+                    progress?.(
+                        `Atlas 공식 ${schemaSource.atlas.mode === 'versioned' ? '버전형' : '선언형'} 재현 중`
+                    );
+                    replayAtlas({
+                        source: schemaSource,
+                        files: replayInput.files,
+                        runtime,
+                        database,
+                        workspace,
+                        run,
+                    });
+                } finally {
+                    rmSync(workspace, { recursive: true, force: true });
+                }
+                return;
+            }
             if (schemaSource.kind === 'airflow-metadata') {
                 try {
                     progress?.(
@@ -396,37 +428,30 @@ async function sync(state) {
                         alembicEnvironment(schemaSource.profile)
                     );
                     const runAlembic = (command) =>
-                        run(
-                            'docker',
-                            alembicDockerArguments({
+                        runOwnedMigration({
+                            container,
+                            runner: 'alembic',
+                            run,
+                            args: alembicDockerArguments({
                                 profile: schemaSource.profile,
                                 container,
                                 database,
                                 workspace,
                                 command,
-                            })
-                        );
+                            }),
+                        });
                     const heads = alembicHeadRevisions(runAlembic(['heads']));
-                    if (heads.length !== 1)
-                        throw new SchemaReplayError(
-                            'SCHEMA_CONFIGURATION_AMBIGUOUS',
-                            `Alembic head가 ${heads.length}개입니다. merge revision으로 단일 head를 만든 뒤 다시 시도하세요. 기존 ERD는 유지됩니다.`
-                        );
                     progress?.(
                         `${schemaSource.label} 재현 중 · revision ${schemaSource.revisions.length}개`
                     );
-                    runAlembic(['upgrade', 'head']);
+                    runAlembic(alembicUpgradeCommand(heads));
                 } catch (error) {
                     if (
                         error instanceof SyncEnvironmentError ||
                         error instanceof SchemaReplayError
                     )
                         throw error;
-                    throw new SchemaReplayError(
-                        'SCHEMA_REPLAY_FAILED',
-                        'Alembic revision 재현에 실패했습니다. revision 의존성과 PostgreSQL 호환성을 확인하세요. 기존 ERD는 유지됩니다.',
-                        { cause: error }
-                    );
+                    throw alembicReplayError(error);
                 } finally {
                     rmSync(workspace, { recursive: true, force: true });
                 }
@@ -436,7 +461,9 @@ async function sync(state) {
                 const workspace = mkdtempSync(path.join(state, 'flyway-'));
                 try {
                     for (const file of schemaSource.files) {
-                        const relative = file.slice(schemaSource.prefix.length);
+                        const relative = schemaSource.profile.generic
+                            ? file
+                            : file.slice(schemaSource.prefix.length);
                         const targetFile = path.join(workspace, relative);
                         mkdirSync(path.dirname(targetFile), {
                             recursive: true,
@@ -446,16 +473,18 @@ async function sync(state) {
                     progress?.(
                         `${schemaSource.label} 재현 중 · ${schemaSource.files.length}개`
                     );
-                    run(
-                        'docker',
-                        flywayDockerArguments({
+                    runOwnedMigration({
+                        container,
+                        runner: 'flyway',
+                        run,
+                        args: flywayDockerArguments({
                             profile: schemaSource.profile,
                             network: `container:${container}`,
                             databaseHost: 'localhost',
                             database,
                             migrationDirectory: workspace,
-                        })
-                    );
+                        }),
+                    });
                 } catch (error) {
                     if (error instanceof SyncEnvironmentError) throw error;
                     throw new SchemaReplayError(
@@ -510,10 +539,15 @@ async function sync(state) {
             const schemaSource = replayInput.schemaSource;
             const files = schemaSource.files;
             const databaseType = engineTypes.get(branch);
+            diagnostics.note({
+                stage: 'database-start',
+                database: databaseType,
+            });
             container = `keeperd-sync-${process.pid}-${randomUUID().slice(0, 8)}`;
             runtime = createDatabaseRuntime({ databaseType, container, run });
             runtimes.push(runtime);
             await runtime.start();
+            diagnostics.note({ stage: 'replay' });
             // Keep names portable and independent of branch spelling.
             const database =
                 databaseType === 'postgresql'
@@ -525,6 +559,7 @@ async function sync(state) {
                     `PROGRESS ${Math.round(10 + (80 * branchIndex) / branches.length)} ${branch} ${detail}`
                 )
             );
+            diagnostics.note({ stage: 'introspect' });
             const raw = runtime.introspect(database);
             const comparisonBase = comparisonBases.get(branch);
             let baseDiagram = null;
@@ -539,6 +574,7 @@ async function sync(state) {
                       reason: 'develop/main 공통 기준 커밋을 찾지 못했습니다.',
                   };
             if (comparisonBase) {
+                diagnostics.note({ stage: 'compare' });
                 try {
                     const baseInput = localRepo
                         ? captureLocalCommit(
@@ -546,15 +582,22 @@ async function sync(state) {
                               comparisonBase.commit,
                               schemaSource.id
                           )
-                        : remoteCapture(comparisonBase.commit, schemaSource.id);
+                        : remoteCapture(
+                              comparisonBase.commit,
+                              schemaSource.id ?? null
+                          );
                     if (
                         resolveDatabaseType(
                             baseInput.schemaSource,
-                            requestedDatabase
+                            requestedDatabase ??
+                                (baseInput.schemaSource.databaseDetection
+                                    ?.status === 'detected'
+                                    ? undefined
+                                    : databaseType)
                         ) !== databaseType
                     )
                         throw new Error('Comparison database engine changed');
-                    const baseDatabase = `${database}_base`;
+                    const baseDatabase = `keeperd_${id(database)}_base`;
                     runtime.createDatabase(baseDatabase);
                     replayDatabase(baseDatabase, baseInput);
                     const baseRaw = runtime.introspect(baseDatabase);
@@ -760,7 +803,7 @@ async function sync(state) {
                 repositoryUrl,
                 branch,
                 diagram,
-                revision: `${input ? `${sha}:${input.fingerprint}` : sha}${databaseType === 'postgresql' ? '' : `:${databaseType}`}`,
+                revision: `${sha}:${schemaReplayFingerprint(schemaSource, replayInput.files)}:${databaseType}`,
                 ...(requestedDatabase
                     ? { databaseSelection: requestedDatabase }
                     : {}),
@@ -774,7 +817,17 @@ async function sync(state) {
                     : {}),
                 schemaSource: {
                     kind: schemaSource.kind,
+                    ...(schemaSource.runner
+                        ? {
+                              runner: schemaSource.runner,
+                              mode: schemaSource.atlas?.mode,
+                              evidence: schemaSource.evidence,
+                          }
+                        : {}),
                     databaseType,
+                    ...(schemaSource.databaseDetection
+                        ? { databaseDetection: schemaSource.databaseDetection }
+                        : {}),
                     label: schemaSource.label,
                     path: schemaSource.path,
                     files: files.length,
@@ -785,11 +838,12 @@ async function sync(state) {
                         : ['sql-migrations', 'flyway'].includes(
                                 schemaSource.kind
                             )
-                          ? files.length
+                          ? files.filter((file) => file.endsWith('.sql')).length
                           : 0,
                 tables: tables.length,
                 relationships: relationships.length,
             });
+            diagnostics.note({ stage: 'cleanup' });
             runtime.stop();
             console.log(
                 `${branch}: ${sha.slice(0, 8)}, ${tables.length} tables, ${relationships.length} relationships, ${schemaSource.label} ${files.length} files`
@@ -797,6 +851,7 @@ async function sync(state) {
         }
         // Publish only after every requested branch succeeds; retain other branches.
         console.log('PROGRESS 95 다이어그램 저장 중…');
+        diagnostics.note({ stage: 'publish' });
         const manifest = JSON.stringify(
             {
                 generatedAt: now,
@@ -822,9 +877,14 @@ async function sync(state) {
         for (const runtime of runtimes)
             try {
                 runtime.stop();
-            } catch {
+            } catch (error) {
                 // Preserve the original failure, and make cleanup failure visible.
                 console.error(`임시 DB 정리 확인 필요: ${runtime.container}`);
+                diagnostics.record({
+                    stage: 'cleanup',
+                    code: 'DATABASE_CLEANUP_FAILED',
+                    error,
+                });
             }
     }
 }
@@ -834,9 +894,11 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
 Usage: keeperd sync --branch=BRANCH [--repository=GITHUB_URL | --local=LOCAL_ID]
 
 Options:
-  --database=ENGINE       Choose postgresql (default), mysql, mariadb, sqlite,
+  --database=ENGINE       Choose postgresql, mysql, mariadb, sqlite,
                           sql_server, cockroachdb, oracle, or clickhouse.
-                          Static Atlas engine settings are detected automatically.
+                          Static Atlas, Prisma, Drizzle, Knex and Compose settings
+                          take priority, then guarded ChartDB SQL detection.
+                          Uncertain inputs require a choice.
   --schema-source=ID      Choose a discovered schema input.
   --worktree              Include working changes from the current local branch.
   --offline               Reuse cached remote Git refs.
@@ -846,22 +908,46 @@ Configured Flyway, Alembic and Airflow runners require PostgreSQL.`);
     process.exit(0);
 }
 const state = stateDirectory();
+const diagnostics = createDiagnostics({ state });
+const startedAt = performance.now();
+diagnostics.note({ component: 'sync', operation: 'sync', stage: 'validate' });
 let stateLock;
 try {
     stateLock = acquireStateLock(state, { command: 'sync' });
-    await sync(state);
+    await sync(state, diagnostics);
 } catch (error) {
+    const code =
+        error instanceof LocalSourceError ||
+        error instanceof SchemaReplayError ||
+        error instanceof SyncEnvironmentError
+            ? error.code
+            : error instanceof StateLockError
+              ? 'KEEPERD_ALREADY_RUNNING'
+              : 'SYNC_FAILED';
+    const diagnostic = [
+        'DATABASE_SELECTION_REQUIRED',
+        'DATABASE_TYPE_MISMATCH',
+    ].includes(code)
+        ? { recorded: false }
+        : await diagnostics.capture({
+              code,
+              errorType: error.name,
+              error,
+              elapsedMs: performance.now() - startedAt,
+          });
     console.error(
         JSON.stringify({
-            code:
-                error instanceof LocalSourceError ||
-                error instanceof SchemaReplayError ||
-                error instanceof SyncEnvironmentError
-                    ? error.code
-                    : error instanceof StateLockError
-                      ? 'KEEPERD_ALREADY_RUNNING'
-                      : 'SYNC_FAILED',
+            code,
+            ...(diagnostic.recorded
+                ? { diagnosticEventId: diagnostic.eventId }
+                : {}),
             ...(error.candidates ? { candidates: error.candidates } : {}),
+            ...(error.databaseDetection
+                ? {
+                      databaseDetection: error.databaseDetection,
+                      schemaSelection: error.schemaSelection,
+                  }
+                : {}),
             error:
                 error instanceof LocalSourceError ||
                 error instanceof SchemaReplayError ||
@@ -874,4 +960,5 @@ try {
     process.exitCode = 1;
 } finally {
     stateLock?.release();
+    diagnostics.close();
 }

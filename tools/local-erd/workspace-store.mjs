@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import {
     normalizeWorkspaceSelection,
     selectDiagramValue,
+    selectBusinessDomains,
 } from './workspace-selection.js';
 import {
     isPartialLayoutPackage,
@@ -115,6 +116,42 @@ export function openWorkspace(
     const row = (id) => db.prepare('SELECT * FROM diagrams WHERE id=?').get(id);
     const layout = (id) =>
         parse(db.prepare('SELECT body FROM layouts WHERE id=?').get(id));
+    const domainTableKey = (table) =>
+        JSON.stringify([table.schema ?? '', table.name]);
+    const pendingDomainKeys = (repository) => {
+        const value = parse(
+            db
+                .prepare('SELECT body FROM meta WHERE key=?')
+                .get(`domain-pending:${repository}`)
+        );
+        return Array.isArray(value)
+            ? value.filter((key) => typeof key === 'string')
+            : [];
+    };
+    const writePendingDomainKeys = (repository, keys) => {
+        if (keys.length)
+            db.prepare('INSERT OR REPLACE INTO meta VALUES (?,?)').run(
+                `domain-pending:${repository}`,
+                JSON.stringify([...new Set(keys)].sort())
+            );
+        else
+            db.prepare('DELETE FROM meta WHERE key=?').run(
+                `domain-pending:${repository}`
+            );
+    };
+    const settleDomainKeys = (repository, diagram) => {
+        if (!repository) return;
+        const pending = pendingDomainKeys(repository);
+        if (!pending.length) return;
+        const assigned = new Set(
+            (diagram.tables ?? [])
+                .filter((table) => table.businessDomain?.id)
+                .map(domainTableKey)
+        );
+        const remaining = pending.filter((key) => !assigned.has(key));
+        if (remaining.length !== pending.length)
+            writePendingDomainKeys(repository, remaining);
+    };
     const layoutTime = (repository) => {
         const saved = db
             .prepare('SELECT body FROM meta WHERE key=?')
@@ -151,6 +188,7 @@ export function openWorkspace(
         const time = Date.parse(diagram.updatedAt);
         if (migrating && layout(repository) && time <= layoutTime(repository))
             return;
+        settleDomainKeys(repository, diagram);
         writeLayout(
             repository,
             captureRepositoryLayout(repository, diagram, layout(repository)),
@@ -266,6 +304,9 @@ export function openWorkspace(
             db.prepare('DELETE FROM meta WHERE key=?').run(
                 `layout-updated:${stored.repository}`
             );
+            db.prepare('DELETE FROM meta WHERE key=?').run(
+                `domain-pending:${stored.repository}`
+            );
         }
     };
     const readConfig = () =>
@@ -289,7 +330,31 @@ export function openWorkspace(
                         .prepare('SELECT body FROM filters WHERE id=?')
                         .get(scope.diagramId)
                 );
-            else if (scope.kind === 'diagrams') {
+            else if (scope.kind === 'business-domains') {
+                const stored = row(scope.diagramId);
+                const shared = stored?.repository && layout(stored.repository);
+                const pending = new Set(
+                    stored?.repository
+                        ? pendingDomainKeys(stored.repository)
+                        : []
+                );
+                value = {
+                    key: stored?.repository ?? `diagram:${scope.diagramId}`,
+                    managed: !!stored?.repository,
+                    domains: selectBusinessDomains(
+                        shared
+                            ? Object.values(shared.tables)
+                            : (current(scope.diagramId)?.tables ?? [])
+                    ),
+                    pendingTableIds: (current(scope.diagramId)?.tables ?? [])
+                        .filter(
+                            (table) =>
+                                pending.has(domainTableKey(table)) &&
+                                !table.businessDomain
+                        )
+                        .map((table) => table.id),
+                };
+            } else if (scope.kind === 'diagrams') {
                 if (!scope.includes.length) {
                     // Drop schema collections inside SQLite, before allocating
                     // their JSON objects in Node for the diagram list.
@@ -376,6 +441,22 @@ export function openWorkspace(
                     : stored?.repository;
                 let diagram = mergeBranchDiagram(incoming, previous);
                 const shared = repository && layout(repository);
+                if (
+                    repository &&
+                    (shared || previous) &&
+                    readConfig().domainLayouts?.[repository]?.autoArrange ===
+                        true
+                ) {
+                    const seen = new Set([
+                        ...Object.keys(shared?.tables ?? {}),
+                        ...(previous?.tables ?? []).map(domainTableKey),
+                    ]);
+                    const pending = new Set(pendingDomainKeys(repository));
+                    for (const table of incoming.tables ?? [])
+                        if (!seen.has(domainTableKey(table)))
+                            pending.add(domainTableKey(table));
+                    writePendingDomainKeys(repository, [...pending]);
+                }
                 if (shared) diagram = applyRepositoryLayout(diagram, shared);
                 // Schema refresh time is not a user edit time for migration ordering.
                 if (stored?.edited) diagram.updatedAt = previous.updatedAt;
@@ -385,6 +466,7 @@ export function openWorkspace(
                     repository,
                     edited: stored?.edited ?? 0,
                 });
+                settleDomainKeys(repository, diagram);
                 // Initial defaults must not overwrite a repository layout from another branch.
                 if (!shared) saveLayout(repository, diagram, { initial: true });
                 changed = true;
@@ -826,6 +908,7 @@ export function openWorkspace(
                     const index = values.findIndex(
                         (entity) => entity.id === (item?.id ?? params.id)
                     );
+                    const previousEntity = values[index];
                     if (all) values = [];
                     else if (operation === 'add' || operation === 'put') {
                         if (!item || typeof item.id !== 'string')
@@ -857,6 +940,38 @@ export function openWorkspace(
                         [collection]: values,
                         updatedAt: new Date().toISOString(),
                     };
+                    if (
+                        type === 'Table' &&
+                        previousEntity &&
+                        ['put', 'update'].includes(operation)
+                    ) {
+                        const changed = values.find(
+                            (entity) => entity.id === previousEntity.id
+                        );
+                        // Full-table writes also carry order/measurement or
+                        // unrelated Undo copies. Only actual placement changes
+                        // consume pending work; assignments settle in saveLayout.
+                        if (
+                            changed &&
+                            !changed.businessDomain &&
+                            (operation !== 'put' ||
+                                params.settleDomainPending !== false) &&
+                            ['x', 'y', 'color', 'parentAreaId'].some(
+                                (key) => changed[key] !== previousEntity[key]
+                            ) &&
+                            stored.repository
+                        ) {
+                            const key = domainTableKey(previousEntity);
+                            const pending = pendingDomainKeys(
+                                stored.repository
+                            );
+                            if (pending.includes(key))
+                                writePendingDomainKeys(
+                                    stored.repository,
+                                    pending.filter((item) => item !== key)
+                                );
+                        }
+                    }
                     put(next, { ...stored, edited: 1 });
                     saveLayout(stored.repository, next);
                 }

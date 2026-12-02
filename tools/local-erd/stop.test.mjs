@@ -29,8 +29,12 @@ function fixture(t) {
     const tools = path.join(root, 'tools/local-erd');
     const state = path.join(root, 'state');
     mkdirSync(tools, { recursive: true });
-    mkdirSync(path.join(root, 'src/lib'), { recursive: true });
-    for (const name of ['local-branch-merge.ts', 'repository-layout.ts'])
+    mkdirSync(path.join(root, 'src/lib/data/sql-import'), { recursive: true });
+    for (const name of [
+        'local-branch-merge.ts',
+        'repository-layout.ts',
+        'data/sql-import/sql-dialect.js',
+    ])
         copyFileSync(
             new URL('../../src/lib/' + name, import.meta.url),
             path.join(root, 'src/lib', name)
@@ -63,7 +67,10 @@ function fixture(t) {
     );
     writeFileSync(
         path.join(tools, 'sync.mjs'),
-        'setTimeout(() => process.exit(0), 1500);'
+        `import { existsSync } from 'node:fs';
+const gate = new URL('../../hold-sync', import.meta.url);
+setInterval(() => { if (!existsSync(gate)) process.exit(0); }, 25);
+setTimeout(() => process.exit(99), 30000);`
     );
     t.after(() => rmSync(root, { recursive: true, force: true }));
     return { root, state, tools, lock: path.join(state, '.keeperd.lock') };
@@ -275,6 +282,9 @@ test(
         const secondState = fixture(t);
         const first = await startServer(t, firstState);
         const second = await startServer(t, secondState);
+        const gate = path.join(firstState.root, 'hold-sync');
+        writeFileSync(gate, '');
+        t.after(() => rmSync(gate, { force: true }));
         const job = await fetch(`${first.url}/api/sync?branch=main`, {
             method: 'POST',
             headers: { 'X-Local-ERD': 'sync' },
@@ -285,6 +295,7 @@ test(
         assert.match(busy.stderr, /Sync 또는 저장소 작업/);
         assert.equal((await fetch(first.url)).status, 200);
         assert.equal((await fetch(second.url)).status, 200);
+        rmSync(gate);
         const deadline = Date.now() + 5000;
         while (Date.now() < deadline) {
             if (

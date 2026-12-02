@@ -22,7 +22,13 @@ const run = (...args) =>
     spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
 
 test('keeperd resolves every public command to its existing local ERD script', () => {
-    assert.deepEqual(Object.keys(commands), ['init', 'start', 'stop', 'sync']);
+    assert.deepEqual(Object.keys(commands), [
+        'init',
+        'start',
+        'stop',
+        'sync',
+        'diagnostics',
+    ]);
     for (const [command, script] of Object.entries(commands))
         assert.match(commandScript(command), new RegExp(`${script}$`));
     assert.equal(commandScript('unknown'), undefined);

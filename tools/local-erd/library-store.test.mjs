@@ -145,6 +145,14 @@ test('serves the management page without GitHub auth and protects deletion APIs'
         'local-branches.mjs',
         'local-branches-worker.mjs',
         'schema-replay.mjs',
+        'flyway-config.mjs',
+        'database-detection.mjs',
+        'sql-database-detection.mjs',
+        'diagnostics.mjs',
+        'diagnostics-error.mjs',
+        'diagnostics-schema.js',
+        'keeperd-version.mjs',
+        'diagnostics-api.mjs',
         'database-engines.js',
         'sync-errors.mjs',
         'git-credentials.mjs',
@@ -157,13 +165,28 @@ test('serves the management page without GitHub auth and protects deletion APIs'
         'node-command.mjs',
         'node-runtime.mjs',
         'workspace-store.mjs',
+        'domain-layout.mjs',
+        'ai-api.mjs',
+        'ai-execution.mjs',
+        'ai-cli.mjs',
+        'ai-connections.mjs',
+        'ai-errors.mjs',
+        'ai-key-store.mjs',
+        'domain-layout-prompt.mjs',
+        'domain-layout-semantics.js',
         'layout-package.js',
         'workspace-selection.js',
         'open-browser.mjs',
     ])
         await copyFile(path.join(source, name), path.join(root, name));
-    await mkdir(path.join(project, 'src/lib'), { recursive: true });
-    for (const name of ['local-branch-merge.ts', 'repository-layout.ts'])
+    await mkdir(path.join(project, 'src/lib/data/sql-import'), {
+        recursive: true,
+    });
+    for (const name of [
+        'local-branch-merge.ts',
+        'repository-layout.ts',
+        'data/sql-import/sql-dialect.js',
+    ])
         await copyFile(
             new URL('../../src/lib/' + name, import.meta.url),
             path.join(project, 'src/lib', name)

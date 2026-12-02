@@ -16,14 +16,14 @@ beforeEach(() => {
     const original = window.addEventListener.bind(window);
     vi.spyOn(window, 'addEventListener').mockImplementation(
         (type, listener, options) => {
-            listeners.push([type, listener]);
+            listeners.push([type, listener, options]);
             original(type, listener, options);
         }
     );
 });
 afterEach(() => {
-    for (const [type, listener] of listeners)
-        window.removeEventListener(type, listener);
+    for (const [type, listener, options] of listeners)
+        window.removeEventListener(type, listener, options);
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -392,7 +392,10 @@ it('shows the selected Airflow metadata database and pinned version', async () =
                                 path: 'Dockerfile · Airflow 3.3.1',
                                 files: 3,
                             },
-                            diagram: { id: 'debut-main' },
+                            diagram: {
+                                id: 'debut-main',
+                                databaseType: 'postgresql',
+                            },
                         },
                     ],
                 });
@@ -442,7 +445,7 @@ it('switches the sync basis between the current local worktree and GitHub remote
                 revision: '1ab5a14ffff',
             },
         },
-        diagram: { id: 'debut-local-feature' },
+        diagram: { id: 'debut-local-feature', databaseType: 'postgresql' },
     };
     let failRemote = false;
     const fetch = vi.fn(async (path) => {
@@ -970,6 +973,127 @@ it('previews partial match and skip counts, blocks zero matches, and rejects a d
     expect(apply.hidden).toBe(true);
 });
 
+it('accepts dropped JSON through the same validation, preserves a preview on cancel and ignores drops while busy', async () => {
+    await sharingPanel();
+    document.querySelector('#erd-layout-tab-import').click();
+    const zone = document.querySelector('#erd-layout-import');
+    const file = document.querySelector('#erd-layout-file');
+    expect(file.hidden).toBe(false);
+    expect(file.closest('label')).toBe(zone);
+    const input = {
+        format: 'keeperd-table-layout',
+        version: 1,
+        repository: { url: repositoryUrl },
+        layout: {
+            tables: [
+                {
+                    schema: 'public',
+                    name: 'users',
+                    x: 100,
+                    y: 200,
+                    color: '#123456',
+                    width: null,
+                    expanded: null,
+                    order: null,
+                },
+            ],
+        },
+    };
+    let finish;
+    const contents = new Promise((resolve) => {
+        finish = resolve;
+    });
+    const dropped = { name: 'layout.json', size: 100, text: () => contents };
+    const drop = (files) => {
+        const event = new Event('drop', { cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', { value: { files } });
+        zone.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(true);
+    };
+    drop([dropped]);
+    expect(file.disabled).toBe(true);
+    expect(zone.getAttribute('aria-disabled')).toBe('true');
+    const otherText = vi.fn();
+    drop([{ size: 100, text: otherText }]);
+    expect(otherText).not.toHaveBeenCalled();
+    finish(JSON.stringify(input));
+    await vi.waitFor(() =>
+        expect(
+            document.querySelector('#erd-layout-import-preview').hidden
+        ).toBe(false)
+    );
+    expect(file.disabled).toBe(false);
+    expect(
+        document.querySelector('#erd-layout-count-matched').textContent
+    ).toBe('1');
+    // Opening/cancelling the picker does not discard the last valid package.
+    file.onclick();
+    Object.defineProperty(file, 'files', { configurable: true, value: [] });
+    await file.onchange();
+    expect(document.querySelector('#erd-layout-apply').hidden).toBe(false);
+    drop([{ size: 6 * 1024 * 1024, text: otherText }]);
+    expect(document.querySelector('#erd-layout-status').textContent).toContain(
+        '5 MB'
+    );
+    expect(document.querySelector('#erd-layout-apply').hidden).toBe(true);
+    expect(otherText).not.toHaveBeenCalled();
+});
+
+it('prevents file navigation outside the drop zone only while sharing is open', async () => {
+    await sharingPanel();
+    const panel = document.querySelector('#erd-layout-panel');
+    const outside = document.createElement('div');
+    document.body.append(outside);
+    const drag = () => {
+        const event = new Event('dragover', {
+            bubbles: true,
+            cancelable: true,
+        });
+        const transfer = { types: ['Files'], dropEffect: 'copy' };
+        Object.defineProperty(event, 'dataTransfer', { value: transfer });
+        outside.dispatchEvent(event);
+        return { event, transfer };
+    };
+    expect(drag().event.defaultPrevented).toBe(true);
+    expect(drag().transfer.dropEffect).toBe('none');
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', {
+        value: { types: ['Files'], files: [] },
+    });
+    outside.dispatchEvent(drop);
+    expect(drop.defaultPrevented).toBe(true);
+    panel.classList.remove('visible');
+    expect(drag().event.defaultPrevented).toBe(false);
+});
+
+it('restores picker focus after a read error and gives a localized retry message', async () => {
+    await sharingPanel();
+    document.querySelector('#erd-layout-tab-import').click();
+    const file = document.querySelector('#erd-layout-file');
+    file.focus();
+    Object.defineProperty(file, 'files', {
+        configurable: true,
+        value: [
+            {
+                size: 1,
+                text: async () => {
+                    file.blur();
+                    throw new DOMException('Untrusted OS detail');
+                },
+            },
+        ],
+    });
+    await file.onchange();
+    expect(document.querySelector('#erd-layout-status').textContent).toContain(
+        '파일을 읽을 수 없습니다'
+    );
+    expect(
+        document.querySelector('#erd-layout-status').textContent
+    ).not.toContain('Untrusted OS detail');
+    expect(document.activeElement).toBe(file);
+    expect(file.getAttribute('aria-describedby')).toBe('erd-layout-file-help');
+});
+
 it('separates import from export, preserves choices between tabs and restores focus on Escape', async () => {
     await sharingPanel();
     const dialog = document.querySelector('#erd-layout-panel [role=dialog]');
@@ -1316,6 +1440,392 @@ it('asks only when schema inputs are ambiguous and retries with an explicit cand
     expect(document.querySelector('#erd-schema-choices')).toBeNull();
 });
 
+it.each([
+    [
+        'automatic',
+        {
+            databaseType: 'postgresql',
+            databaseDetection: {
+                status: 'detected',
+                engines: ['postgresql'],
+                evidence: [
+                    { path: 'drizzle.config.ts', engines: ['postgresql'] },
+                ],
+            },
+        },
+        '자동 감지',
+    ],
+    [
+        'configured',
+        {
+            databaseType: 'postgresql',
+            kind: 'atlas-schema',
+            path: 'schema.sql',
+        },
+        '최근 Sync 결과',
+    ],
+    ['legacy', { kind: 'atlas-schema', path: 'schema.sql' }, '최근 Sync 결과'],
+])(
+    'shows the resolved %s database as selected without persisting a manual override',
+    async (_kind, schemaSource, reason) => {
+        const fetch = vi.fn(async (path, options) => {
+            if (path.startsWith('/api/branches'))
+                return response({ branches: ['main'] });
+            if (path === '/data/snapshots.json')
+                return response({
+                    snapshots: [
+                        {
+                            repositoryUrl,
+                            branch: 'main',
+                            schemaSource,
+                            diagram: { id: 'main', databaseType: 'postgresql' },
+                        },
+                    ],
+                });
+            if (path.startsWith('/api/sync') && options?.method === 'POST')
+                return response({
+                    status: 'running',
+                    progress: 1,
+                    message: '확인 중',
+                });
+            return response({ status: 'idle' });
+        });
+        vi.stubGlobal('fetch', fetch);
+        await import('./sync-ui.js');
+        choose('');
+        const input = document.querySelector('#erd-database');
+        await vi.waitFor(() => expect(input.value).toBe('postgresql'));
+        expect(document.querySelector('#erd-database-state').textContent).toBe(
+            reason
+        );
+        if (_kind === 'automatic')
+            expect(input.title).toContain('drizzle.config.ts');
+        vi.useFakeTimers();
+        document.querySelector('#erd-sync-action').click();
+        await vi.advanceTimersByTimeAsync(1000);
+        const [url] = fetch.mock.calls.find(
+            ([path, options]) =>
+                path.startsWith('/api/sync') && options?.method === 'POST'
+        );
+        expect(
+            new URL(url, 'http://localhost').searchParams.has('database')
+        ).toBe(false);
+    }
+);
+
+it.each(['unknown', 'detected'])(
+    'defers automatic detection until Sync and does not present the previous %s result as a new check',
+    async (status) => {
+        const schemaSelection = 'atlas:sql-migrations:db/migration';
+        const fetch = vi.fn(async (path, options) => {
+            if (path.startsWith('/api/branches'))
+                return response({ branches: ['main'] });
+            if (path === '/data/snapshots.json')
+                return response({
+                    snapshots: [
+                        {
+                            repositoryUrl,
+                            branch: 'main',
+                            databaseSelection: 'postgresql',
+                            schemaSelection,
+                            schemaSource: {
+                                databaseType: 'postgresql',
+                                databaseDetection: {
+                                    status,
+                                    engines: ['postgresql'],
+                                    evidence: [
+                                        {
+                                            path: 'compose.yaml',
+                                            engines: ['postgresql'],
+                                        },
+                                    ],
+                                },
+                            },
+                            diagram: { id: 'main', databaseType: 'postgresql' },
+                        },
+                    ],
+                });
+            if (path.startsWith('/api/sync') && options?.method === 'POST')
+                return response(
+                    path.includes('database=postgresql')
+                        ? { status: 'running', progress: 1, message: '재현 중' }
+                        : {
+                              status: 'selection-required',
+                              code: 'DATABASE_SELECTION_REQUIRED',
+                              progress: 0,
+                              message: 'DB 종류를 선택하세요',
+                              schemaSelection,
+                              databaseDetection: {
+                                  status: 'unknown',
+                                  engines: [],
+                                  evidence: [],
+                              },
+                          }
+                );
+            return response({ status: 'idle' });
+        });
+        vi.stubGlobal('fetch', fetch);
+        await import('./sync-ui.js');
+        choose('');
+        const input = document.querySelector('#erd-database');
+        const state = document.querySelector('#erd-database-state');
+        await vi.waitFor(() => expect(input.value).toBe('postgresql'));
+        expect(state.textContent).toBe('수동 선택');
+        expect(input.options[0].textContent).toBe('다음 Sync에서 자동 감지');
+        input.value = '';
+        input.dispatchEvent(new Event('change'));
+        expect(input.value).toBe('postgresql');
+        expect(state.textContent).toBe('이전 결과 · Sync 시 재감지');
+        expect(state.title).toContain('이전 Sync 결과');
+        expect(state.title).toContain('오른쪽 Sync 버튼');
+        expect(
+            fetch.mock.calls.filter(([, options]) => options?.method === 'POST')
+        ).toHaveLength(0);
+        vi.useFakeTimers();
+        document.querySelector('#erd-sync-action').click();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(state.textContent).toBe('감지 불가 · DB 선택');
+        expect(document.querySelector('#erd-database-choice').value).toBe('');
+        const choice = document.querySelector('#erd-database-choice');
+        choice.value = 'postgresql';
+        choice.dispatchEvent(new Event('change'));
+        document.querySelector('#erd-database-apply').click();
+        expect(state.textContent).toBe('수동 선택');
+        await vi.advanceTimersByTimeAsync(1000);
+        const posts = fetch.mock.calls.filter(
+            ([, options]) => options?.method === 'POST'
+        );
+        expect(posts).toHaveLength(2);
+        expect(
+            new URL(posts[0][0], 'http://localhost').searchParams.has(
+                'database'
+            )
+        ).toBe(false);
+        expect(
+            new URL(posts[1][0], 'http://localhost').searchParams.get(
+                'database'
+            )
+        ).toBe('postgresql');
+        expect(
+            new URL(posts[1][0], 'http://localhost').searchParams.get(
+                'schema-source'
+            )
+        ).toBe(schemaSelection);
+        expect(state.textContent).toBe('수동 선택');
+    }
+);
+
+it('keeps a freshly confirmed engine when resetting an older mismatched manual selection', async () => {
+    let posts = 0;
+    const fetch = vi.fn(async (path, options) => {
+        if (path.startsWith('/api/branches'))
+            return response({ branches: ['main'] });
+        if (path === '/data/snapshots.json')
+            return response({
+                snapshots: [
+                    {
+                        repositoryUrl,
+                        branch: 'main',
+                        databaseSelection: 'mysql',
+                        diagram: { id: 'main', databaseType: 'mysql' },
+                    },
+                ],
+            });
+        if (path.startsWith('/api/sync') && options?.method === 'POST')
+            return response(
+                ++posts === 1
+                    ? {
+                          status: 'selection-required',
+                          code: 'DATABASE_TYPE_MISMATCH',
+                          progress: 0,
+                          message: '선택 MySQL, 자동 감지 PostgreSQL',
+                          databaseDetection: {
+                              status: 'detected',
+                              engines: ['postgresql'],
+                              evidence: [
+                                  {
+                                      path: 'drizzle.config.ts',
+                                      engines: ['postgresql'],
+                                  },
+                              ],
+                          },
+                      }
+                    : { status: 'running', progress: 1, message: '재현 중' }
+            );
+        return response({ status: 'idle' });
+    });
+    vi.stubGlobal('fetch', fetch);
+    await import('./sync-ui.js');
+    choose('');
+    const database = document.querySelector('#erd-database');
+    await vi.waitFor(() => expect(database.value).toBe('mysql'));
+    vi.useFakeTimers();
+    document.querySelector('#erd-sync-action').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(database.value).toBe('postgresql');
+    document.querySelector('#erd-sync-panel section > button').click();
+    database.value = '';
+    database.dispatchEvent(new Event('change'));
+    expect(database.value).toBe('postgresql');
+    expect(document.querySelector('#erd-database-state').textContent).toBe(
+        '자동 감지'
+    );
+    expect(database.title).toContain('drizzle.config.ts');
+    expect(posts).toBe(1);
+    document.querySelector('#erd-sync-action').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const requests = fetch.mock.calls.filter(
+        ([, options]) => options?.method === 'POST'
+    );
+    expect(
+        new URL(requests[1][0], 'http://localhost').searchParams.has('database')
+    ).toBe(false);
+});
+
+it('explains a mismatched choice and selects the freshly detected engine for automatic retry', async () => {
+    let posted = 0;
+    const detection = {
+        status: 'detected',
+        engines: ['postgresql'],
+        evidence: [{ path: 'drizzle.config.ts', engines: ['postgresql'] }],
+    };
+    const fetch = vi.fn(async (path, options) => {
+        if (path.startsWith('/api/branches'))
+            return response({ branches: ['main'] });
+        if (path === '/data/snapshots.json')
+            return response({
+                snapshots: [
+                    {
+                        repositoryUrl,
+                        branch: 'main',
+                        schemaSource: {
+                            databaseType: 'postgresql',
+                            databaseDetection: detection,
+                        },
+                        diagram: { id: 'main', databaseType: 'postgresql' },
+                    },
+                ],
+            });
+        if (path.startsWith('/api/sync') && options?.method === 'POST')
+            return response(
+                ++posted === 1
+                    ? {
+                          status: 'selection-required',
+                          code: 'DATABASE_TYPE_MISMATCH',
+                          progress: 0,
+                          message: '선택 MySQL, 자동 감지 PostgreSQL',
+                          databaseDetection: detection,
+                          schemaSelection: 'sql:test',
+                      }
+                    : { status: 'running', progress: 1, message: '확인 중' }
+            );
+        return response({ status: 'idle' });
+    });
+    vi.stubGlobal('fetch', fetch);
+    await import('./sync-ui.js');
+    choose('');
+    const input = document.querySelector('#erd-database');
+    await vi.waitFor(() => expect(input.value).toBe('postgresql'));
+    input.value = 'mysql';
+    input.dispatchEvent(new Event('change'));
+    expect(document.querySelector('#erd-database-state').textContent).toContain(
+        'PostgreSQL'
+    );
+    expect(document.querySelector('#erd-database-state').dataset.warning).toBe(
+        'true'
+    );
+    await vi.waitFor(() =>
+        expect(document.querySelector('#erd-sync-action').disabled).toBe(false)
+    );
+    vi.useFakeTimers();
+    document.querySelector('#erd-sync-action').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const choice = document.querySelector('#erd-database-choice');
+    expect(choice).not.toBeNull();
+    expect(choice.value).toBe('postgresql');
+    expect([...choice.options].find((o) => o.value === 'mysql').disabled).toBe(
+        true
+    );
+    expect(document.querySelector('#erd-sync-panel').textContent).toContain(
+        '선택 MySQL, 자동 감지 PostgreSQL'
+    );
+    document.querySelector('#erd-database-apply').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const posts = fetch.mock.calls.filter(
+        ([path, options]) =>
+            path.startsWith('/api/sync') && options?.method === 'POST'
+    );
+    expect(posts[0][0]).toContain('database=mysql');
+    expect(
+        new URL(posts[1][0], 'http://localhost').searchParams.has('database')
+    ).toBe(false);
+    expect(posts[1][0]).toContain('schema-source=sql%3Atest');
+    expect(input.value).toBe('postgresql');
+});
+
+it('asks for a database only when detection is uncertain and retries the same schema input', async () => {
+    const schemaSelection = 'sql:atlas-schema:api/schema/';
+    const fetch = vi.fn(async (path, options) => {
+        if (path.startsWith('/api/branches'))
+            return response({ branches: ['main'] });
+        if (path === '/data/snapshots.json') return response({ snapshots: [] });
+        if (path.startsWith('/api/sync') && options?.method === 'POST') {
+            if (path.includes('database=mysql'))
+                return response({
+                    status: 'running',
+                    message: '재현 중',
+                    progress: 10,
+                });
+            return response({
+                status: 'selection-required',
+                code: 'DATABASE_SELECTION_REQUIRED',
+                message: 'DB 종류를 선택하세요',
+                progress: 0,
+                schemaSelection,
+                databaseDetection: {
+                    status: 'ambiguous',
+                    engines: ['mysql', 'postgresql'],
+                    evidence: [
+                        {
+                            path: 'knexfile.js',
+                            engines: ['mysql', 'postgresql'],
+                        },
+                    ],
+                },
+            });
+        }
+        return response({ status: 'idle' });
+    });
+    vi.stubGlobal('fetch', fetch);
+    await import('./sync-ui.js');
+    choose('');
+    await vi.waitFor(() =>
+        expect(document.querySelector('#erd-sync-action').disabled).toBe(false)
+    );
+    vi.useFakeTimers();
+    document.querySelector('#erd-sync-action').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const input = document.querySelector('#erd-database-choice');
+    expect(input).not.toBeNull();
+    expect(input.value).toBe('');
+    expect(document.querySelector('#erd-database-apply').disabled).toBe(true);
+    expect(
+        document.querySelector('#erd-database-choices').textContent
+    ).toContain('knexfile.js');
+    input.value = 'mysql';
+    input.dispatchEvent(new Event('change'));
+    document.querySelector('#erd-database-apply').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const request = fetch.mock.calls.find(([path]) =>
+        path.includes('database=mysql')
+    )[0];
+    expect(request).toContain(
+        `schema-source=${encodeURIComponent(schemaSelection)}`
+    );
+    expect(document.querySelector('#erd-database').value).toBe('mysql');
+    expect(document.querySelector('#erd-database-choices')).toBeNull();
+});
+
 it('reuses a saved schema choice and rediscovers inputs if the choice is stale', async () => {
     const savedChoice = 'sql:atlas-schema:api/schema/';
     vi.stubGlobal(
@@ -1416,4 +1926,145 @@ it('offers every database engine and forwards the selected engine to Git Sync', 
         'mysql'
     );
     expect(engines.disabled).toBe(true);
+});
+
+it('keeps branch-scoped automatic recovery from overriding another branch saved DB choice', async () => {
+    const fetch = vi.fn(async (path, options) => {
+        if (path.startsWith('/api/branches'))
+            return response({ branches: ['main', 'other'] });
+        if (path === '/data/snapshots.json')
+            return response({
+                snapshots: [
+                    {
+                        repositoryUrl,
+                        branch: 'main',
+                        diagram: { id: 'main', databaseType: 'postgresql' },
+                    },
+                    {
+                        repositoryUrl,
+                        branch: 'other',
+                        databaseSelection: 'mariadb',
+                        diagram: { id: 'other', databaseType: 'mariadb' },
+                    },
+                ],
+            });
+        if (path.startsWith('/api/sync') && options?.method === 'POST')
+            return response({
+                status: 'running',
+                progress: 1,
+                message: 'testing',
+            });
+        return response({ status: 'idle' });
+    });
+    vi.stubGlobal('fetch', fetch);
+    await import('./sync-ui.js');
+    choose('');
+    const branch = document.querySelector('#erd-branch');
+    await vi.waitFor(() => expect(branch.value).toBe('main'));
+    const database = document.querySelector('#erd-database');
+    database.value = '';
+    database.dispatchEvent(new Event('change'));
+    expect(document.querySelector('#erd-database-state').textContent).toBe(
+        '이전 결과 · Sync 시 재감지'
+    );
+    branch.value = 'other';
+    branch.dispatchEvent(new Event('change'));
+    expect(database.value).toBe('mariadb');
+    expect(document.querySelector('#erd-database-state').textContent).toBe(
+        '수동 선택'
+    );
+    branch.value = 'main';
+    branch.dispatchEvent(new Event('change'));
+    expect(document.querySelector('#erd-database-state').textContent).toBe(
+        '이전 결과 · Sync 시 재감지'
+    );
+    branch.value = 'other';
+    branch.dispatchEvent(new Event('change'));
+    vi.useFakeTimers();
+    document.querySelector('#erd-sync-action').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const post = fetch.mock.calls.find(
+        ([path, options]) =>
+            path.startsWith('/api/sync') && options?.method === 'POST'
+    );
+    expect(post[0]).toContain('database=mariadb');
+});
+
+it('shows the official Atlas basis and lets the user change inputs without silently replacing the saved basis', async () => {
+    const atlas = 'atlas:atlas-schema:db/schema';
+    const fetch = vi.fn(async (path, options) => {
+        if (path.startsWith('/api/branches'))
+            return response({ branches: ['main'] });
+        if (path === '/data/snapshots.json')
+            return response({
+                snapshots: [
+                    {
+                        repositoryUrl,
+                        branch: 'main',
+                        schemaSelection: 'atlas:sql-migrations:db/migration',
+                        schemaSource: {
+                            runner: 'atlas',
+                            mode: 'versioned',
+                            label: 'Atlas SQL 마이그레이션',
+                            path: 'file://db/migration',
+                            files: 2,
+                        },
+                        diagram: { id: 'main', databaseType: 'postgresql' },
+                    },
+                ],
+            });
+        if (path.startsWith('/api/sync') && options?.method === 'POST')
+            return response(
+                path.includes('schema-source=choose')
+                    ? {
+                          status: 'selection-required',
+                          progress: 0,
+                          code: 'SCHEMA_SELECTION_REQUIRED',
+                          message: '사용할 입력을 선택하세요',
+                          candidates: [
+                              {
+                                  id: atlas,
+                                  label: 'Atlas 선언 스키마',
+                                  path: 'file://db/schema',
+                                  files: 1,
+                                  evidence: 'atlas.hcl · ci',
+                              },
+                              {
+                                  id: 'atlas:sql-migrations:db/migration',
+                                  label: 'Atlas SQL 마이그레이션',
+                                  path: 'file://db/migration',
+                                  files: 2,
+                                  evidence: 'atlas.hcl · prod',
+                              },
+                          ],
+                      }
+                    : { status: 'running', progress: 1, message: '확인 중' }
+            );
+        return response({ status: 'idle' });
+    });
+    vi.stubGlobal('fetch', fetch);
+    await import('./sync-ui.js');
+    choose('');
+    await vi.waitFor(() =>
+        expect(document.querySelector('#erd-input-choice').hidden).toBe(false)
+    );
+    expect(document.querySelector('#erd-input-status').textContent).toContain(
+        '버전형 기준 · 공식 Atlas'
+    );
+    vi.useFakeTimers();
+    document.querySelector('#erd-input-choice').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const select = document.querySelector('#erd-schema-source');
+    expect(select).not.toBeNull();
+    expect(select.options[1].textContent).toContain('Atlas 선언 스키마');
+    select.value = atlas;
+    select.dispatchEvent(new Event('change'));
+    document.querySelector('#erd-schema-apply').click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const posts = fetch.mock.calls.filter(
+        ([path, options]) =>
+            path.startsWith('/api/sync') && options?.method === 'POST'
+    );
+    expect(posts[0][0]).toContain('schema-source=choose');
+    expect(posts[1][0]).toContain('schema-source=' + encodeURIComponent(atlas));
 });

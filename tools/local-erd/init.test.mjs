@@ -23,12 +23,26 @@ test(
             const tools = path.join(root, 'tools/local-erd');
             const bin = path.join(root, 'bin');
             mkdirSync(tools, { recursive: true });
+            mkdirSync(path.join(root, 'src/lib/data/sql-import'), {
+                recursive: true,
+            });
+            copyFileSync(
+                new URL(
+                    '../../src/lib/data/sql-import/sql-dialect.js',
+                    import.meta.url
+                ),
+                path.join(root, 'src/lib/data/sql-import/sql-dialect.js')
+            );
             mkdirSync(bin);
             for (const name of [
                 'init.mjs',
                 'branches.mjs',
                 'local-source.mjs',
                 'schema-replay.mjs',
+                'flyway-config.mjs',
+                'atlas-replay.mjs',
+                'database-detection.mjs',
+                'sql-database-detection.mjs',
                 'database-engines.js',
                 'git-credentials.mjs',
                 'build-state.mjs',

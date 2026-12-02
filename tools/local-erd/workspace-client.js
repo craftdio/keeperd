@@ -16,6 +16,7 @@ const shared = (globalThis[key] ??= {
 });
 shared.revision ??= shared.state?.revision ?? null;
 shared.selections ??= new Map();
+shared.failedBatches ??= [];
 export function workspaceNotice(message) {
     if (typeof window !== 'undefined')
         window.dispatchEvent(
@@ -172,33 +173,40 @@ export async function readWorkspace({ refresh = false, selection } = {}) {
     );
     return run;
 }
+async function commitActions(actions) {
+    shared.edited = true;
+    const value = await request({
+        revision: shared.revision,
+        response: 'ack-v1',
+        actions,
+    });
+    checkResponse(value);
+    if (value.kind === 'ack-v1') shared.state = null;
+    else if (Array.isArray(value.diagrams)) shared.state = value;
+    else throw new Error('작업 데이터 저장 응답을 확인하세요.');
+    shared.revision = value.revision;
+    shared.selections.clear();
+}
 function flush() {
     shared.timer = null;
     const pending = shared.pending.splice(0, 1000);
     const run = shared.queue.then(async () => {
         await initialize();
-        if (shared.halted)
+        const actions = pending.map(({ action, params }) => ({
+            action,
+            params,
+        }));
+        if (shared.halted) {
+            shared.failedBatches.push(actions);
             throw new Error(
                 '이전 저장이 실패해 추가 저장을 중지했습니다. 현재 화면을 JSON으로 내보낸 뒤 새로고침하세요.'
             );
+        }
         try {
-            shared.edited = true;
-            const value = await request({
-                revision: shared.revision,
-                response: 'ack-v1',
-                actions: pending.map((item) => ({
-                    action: item.action,
-                    params: item.params,
-                })),
-            });
-            checkResponse(value);
-            if (value.kind === 'ack-v1') shared.state = null;
-            else if (Array.isArray(value.diagrams)) shared.state = value;
-            else throw new Error('작업 데이터 저장 응답을 확인하세요.');
-            shared.revision = value.revision;
-            shared.selections.clear();
+            await commitActions(actions);
             for (const item of pending) item.resolve();
         } catch (error) {
+            shared.failedBatches.push(actions);
             shared.halted = true;
             workspaceNotice(
                 `${error.message} 현재 화면의 변경 사항이 서버에 저장되지 않았습니다.`
@@ -210,6 +218,34 @@ function flush() {
         for (const item of pending) item.reject(error);
     });
     if (shared.pending.length) shared.timer = setTimeout(flush, 16);
+}
+export async function retryWorkspaceWrites() {
+    await initialize();
+    // Include already-submitted edits/Undo before the explicit recovery barrier.
+    while (shared.pending.length) {
+        clearTimeout(shared.timer);
+        flush();
+    }
+    const run = shared.queue.then(async () => {
+        if (!shared.halted) return;
+        if (!shared.failedBatches.length)
+            throw new Error(
+                '작업 데이터가 변경됐습니다. JSON으로 내보낸 뒤 새로고침하세요.'
+            );
+        // Never adopt the server's newer revision to force a replay through.
+        // A concurrent writer or a committed-but-lost ACK must remain a conflict.
+        while (shared.failedBatches.length) {
+            await commitActions(shared.failedBatches[0]);
+            shared.failedBatches.shift();
+        }
+        shared.halted = false;
+    });
+    shared.queue = run.catch((error) => {
+        workspaceNotice(
+            `${error.message} 현재 화면을 JSON으로 내보낸 뒤 새로고침하세요.`
+        );
+    });
+    return run;
 }
 export function writeWorkspace(action, params) {
     return new Promise((resolve, reject) => {

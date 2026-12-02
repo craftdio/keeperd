@@ -238,6 +238,135 @@ it('finishes an in-flight scoped read before a queued write and keeps revision c
     );
 });
 
+it('explicitly retries failed server-storage batches in order, including later Undo, without resetting the revision', async () => {
+    scopedServer();
+    const api = await client();
+    const storage = (
+        await import('../../src/context/storage-context/server-storage')
+    ).createServerStorage();
+    await api.readWorkspace();
+    const serve = fetch.getMockImplementation();
+    fetch.mockImplementationOnce(async () => ({
+        ok: false,
+        json: async () => ({ error: 'temporary disk failure' }),
+    }));
+    await expect(
+        storage.putTable({
+            diagramId: diagram.id,
+            table: { ...diagram.tables[0], x: 900 },
+        })
+    ).rejects.toThrow('temporary disk failure');
+    const revision = fixture.store.view().revision;
+    await expect(
+        storage.putTable({ diagramId: diagram.id, table: diagram.tables[0] })
+    ).rejects.toThrow('추가 저장을 중지');
+    fetch.mockImplementation(serve);
+    await storage.retryFailedWrites();
+    expect(fixture.store.view().diagrams[0].tables[0].x).toBe(100);
+    const replays = calls.filter((c) => c.options.body);
+    expect(replays).toHaveLength(2);
+    expect(JSON.parse(replays[0].options.body).revision).toBe(revision);
+    expect(JSON.parse(replays[1].options.body).revision).toBe(revision + 1);
+    await storage.updateTable({ id: 'users', attributes: { x: 450 } });
+    expect(
+        (await storage.getTable({ diagramId: diagram.id, id: 'users' })).x
+    ).toBe(450);
+});
+
+it('persists an already-classified new table and consumes pending through real server-storage recovery', async () => {
+    const repository = 'https://github.com/example/backend';
+    fixture.store.mutate({
+        revision: fixture.store.view().revision,
+        action: 'updateConfig',
+        params: {
+            domainLayouts: { [repository]: { autoArrange: true } },
+        },
+    });
+    const fresh = { ...diagram.tables[0], id: 'fresh', name: 'new_accounts' };
+    fixture.store.syncSnapshots({
+        snapshots: [
+            {
+                diagram: { ...diagram, tables: [...diagram.tables, fresh] },
+                revision: '2',
+                repositoryUrl: repository,
+            },
+        ],
+    });
+    const scope = () =>
+        fixture.store.view({ kind: 'business-domains', diagramId: diagram.id })
+            .value;
+    expect(scope().pendingTableIds).toEqual(['fresh']);
+    const existing = structuredClone(
+        fixture.store.view().diagrams[0].tables.find((t) => t.id === 'users')
+    );
+    scopedServer();
+    const api = await client();
+    const storage = (
+        await import('../../src/context/storage-context/server-storage')
+    ).createServerStorage();
+    await api.readWorkspace();
+    fetch.mockImplementationOnce(async () => ({
+        ok: false,
+        json: async () => ({ error: 'disk full' }),
+    }));
+    const placed = {
+        ...fresh,
+        x: 500,
+        businessDomain: {
+            id: 'identity',
+            name: 'Identity',
+            color: '#123456',
+            role: 'core',
+            confidence: 'high',
+            reason: 'Accounts',
+        },
+    };
+    await expect(
+        storage.putTable({ diagramId: diagram.id, table: placed })
+    ).rejects.toThrow('disk full');
+    expect(scope().pendingTableIds).toEqual(['fresh']);
+    await storage.retryFailedWrites();
+    expect(scope().pendingTableIds).toEqual([]);
+    expect(
+        fixture.store.view().diagrams[0].tables.find((t) => t.id === 'fresh')
+    ).toEqual(placed);
+    expect(
+        fixture.store.view().diagrams[0].tables.find((t) => t.id === 'users')
+    ).toEqual(existing);
+});
+
+it.each(['another writer', 'lost acknowledgement'])(
+    'never rebases a failed batch over %s during explicit recovery',
+    async (scenario) => {
+        scopedServer();
+        const api = await client();
+        await api.readWorkspace();
+        const serve = fetch.getMockImplementation();
+        fetch.mockImplementationOnce(async (url, options) => {
+            if (scenario === 'lost acknowledgement') await serve(url, options);
+            throw new Error('connection lost');
+        });
+        await expect(
+            api.writeWorkspace('updateTable', {
+                id: 'users',
+                attributes: { x: 800 },
+            })
+        ).rejects.toThrow('connection lost');
+        if (scenario === 'another writer')
+            fixture.store.mutate({
+                revision: fixture.store.view().revision,
+                action: 'updateTable',
+                params: { id: 'users', attributes: { x: 300 } },
+            });
+        const before = fixture.store.view();
+        await expect(api.retryWorkspaceWrites()).rejects.toThrow();
+        expect(fixture.store.view()).toEqual(before);
+        await expect(api.writeWorkspace('updateConfig', {})).rejects.toThrow(
+            '추가 저장을 중지'
+        );
+    }
+);
+
 async function seedLegacy(original, extra = {}) {
     const db = await new Promise((resolve, reject) => {
         const request = indexedDB.open('ChartDB', 15);
@@ -546,4 +675,58 @@ it('maps every editor collection and revives dates through the server storage ad
             await storage[`get${type}`]({ diagramId: 'debut-main', id })
         ).toBeUndefined();
     }
+});
+
+it('refreshes repository domains from a scoped read even when migration cached a full workspace', async () => {
+    const api = await client();
+    await api.readWorkspace();
+    const summary = {
+        id: 'identity',
+        name: 'Identity',
+        color: '#6366f1',
+        role: 'core',
+        confidence: 'high',
+        reason: 'Accounts',
+    };
+    await api.writeWorkspace('putTable', {
+        diagramId: diagram.id,
+        table: { ...diagram.tables[0], businessDomain: summary },
+    });
+    await api.readWorkspace();
+    const original = fetch.getMockImplementation();
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url, options = {}) => {
+            const scope = new URL(url, 'http://localhost').searchParams.get(
+                'selection'
+            );
+            if (
+                !options.body &&
+                scope &&
+                JSON.parse(scope).kind === 'business-domains'
+            ) {
+                const value = fixture.store.view(JSON.parse(scope));
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => structuredClone(value),
+                };
+            }
+            return original(url, options);
+        })
+    );
+    const { createServerStorage } =
+        await import('../../src/context/storage-context/server-storage.ts');
+    const scope = await createServerStorage().getDomainLayoutScope(diagram.id);
+    expect(scope).toEqual({
+        key: 'https://github.com/example/backend',
+        managed: true,
+        domains: [{ id: 'identity', name: 'Identity', color: '#6366f1' }],
+        pendingTableIds: [],
+    });
+    expect(
+        fetch.mock.calls.some(([url]) =>
+            String(url).includes('business-domains')
+        )
+    ).toBe(true);
 });

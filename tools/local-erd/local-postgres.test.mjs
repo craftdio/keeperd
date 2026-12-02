@@ -47,18 +47,36 @@ test(
             const local = registerLocalRepository(repo);
             const tools = path.join(root, 'tools/local-erd');
             mkdirSync(tools, { recursive: true });
+            mkdirSync(path.join(root, 'src/lib/data/sql-import'), {
+                recursive: true,
+            });
+            copyFileSync(
+                new URL(
+                    '../../src/lib/data/sql-import/sql-dialect.js',
+                    import.meta.url
+                ),
+                path.join(root, 'src/lib/data/sql-import/sql-dialect.js')
+            );
             for (const file of [
                 'sync.mjs',
                 'database-replay.mjs',
                 'metadata-normalize.mjs',
                 'metadata-queries.mjs',
                 'alembic-replay.mjs',
+                'atlas-replay.mjs',
                 'airflow-replay.mjs',
                 'atomic-publish.mjs',
                 'branches.mjs',
                 'cli-command.mjs',
                 'local-source.mjs',
                 'schema-replay.mjs',
+                'flyway-config.mjs',
+                'database-detection.mjs',
+                'sql-database-detection.mjs',
+                'diagnostics.mjs',
+                'diagnostics-error.mjs',
+                'diagnostics-schema.js',
+                'keeperd-version.mjs',
                 'database-engines.js',
                 'sync-errors.mjs',
                 'git-credentials.mjs',
