@@ -35,6 +35,13 @@ const requiredEntries = [
     'NOTICE',
 ];
 const requiredRuntimeTools = [
+    'server.mjs',
+    'sync.mjs',
+    'schema-replay.mjs',
+    'state-paths.mjs',
+    'keeperd-version.mjs',
+    'introspect.sql',
+    'local-branches-worker.mjs',
     'domain-layout.mjs',
     'domain-layout-prompt.mjs',
     'domain-layout-semantics.js',
@@ -190,7 +197,13 @@ function copyRuntimeTools(source, target) {
     for (const entry of readdirSync(source, { withFileTypes: true })) {
         const from = path.join(source, entry.name);
         const to = path.join(target, entry.name);
-        if (entry.isDirectory()) copyRuntimeTools(from, to);
+        if (
+            entry.isDirectory() &&
+            !['fixtures', 'node_modules', '.git', '.local-erd'].includes(
+                entry.name
+            )
+        )
+            copyRuntimeTools(from, to);
         else if (entry.isFile() && isRuntimeTool(entry.name)) cpSync(from, to);
     }
 }
@@ -248,7 +261,13 @@ export function createReleaseBundle({
             const source = path.join(projectRoot, entry);
             const target = path.join(bundleRoot, entry);
             mkdirSync(path.dirname(target), { recursive: true });
-            cpSync(source, target, { recursive: true });
+            cpSync(source, target, {
+                recursive: true,
+                // Vite can copy ignored local schema snapshots from public/data.
+                // They are runtime user data, never part of an application release.
+                filter: (file) =>
+                    entry !== 'dist' || file !== path.join(source, 'data'),
+            });
         }
         copyRuntimeTools(
             path.join(projectRoot, 'tools', 'local-erd'),

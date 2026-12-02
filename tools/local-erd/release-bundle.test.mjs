@@ -22,6 +22,10 @@ for (const name of [
     'flyway-config.mjs',
     'alembic-replay.mjs',
     'sync-errors.mjs',
+    'schema-replay.mjs',
+    'state-paths.mjs',
+    'sync.mjs',
+    'local-branches-worker.mjs',
 ]) {
     test(`rejects a release missing native replay helper ${name}`, () => {
         const root = fixture();
@@ -57,6 +61,11 @@ function fixture(version = '0.1.0') {
     );
     write('dist/index.html', '<!doctype html>');
     write('dist/old.js', 'old bundle');
+    write('dist/data/private-snapshot.json', '{"private":"schema"}');
+    write(
+        'tools/local-erd/fixtures/domain-boundaries.mjs',
+        '// offline evaluation fixture'
+    );
     write('dist/.keeperd-build.json', '{"sourceRevision":"source"}\n');
     write(
         'tools/local-erd/node-runtime.mjs',
@@ -108,6 +117,10 @@ function fixture(version = '0.1.0') {
         'ai-connections.mjs',
         'ai-errors.mjs',
         'ai-key-store.mjs',
+        'schema-replay.mjs',
+        'state-paths.mjs',
+        'sync.mjs',
+        'local-branches-worker.mjs',
         'database-engines.js',
         'database-detection.mjs',
         'sql-database-detection.mjs',
@@ -209,6 +222,11 @@ test('creates a portable runtime archive with a source-controlled version and ch
 
         execFileSync('tar', ['-xzf', archive, '-C', extract]);
         const bundle = path.join(extract, 'keeperd-v0.1.0');
+        assert.equal(existsSync(path.join(bundle, 'dist/data')), false);
+        assert.equal(
+            existsSync(path.join(bundle, 'tools/local-erd/fixtures')),
+            false
+        );
         for (const file of [
             'bin/keeperd.mjs',
             'dist/index.html',

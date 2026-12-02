@@ -68,6 +68,11 @@ jobs:
             bin/keeperd.mjs \
             dist/index.html \
             tools/local-erd/server.mjs \
+            tools/local-erd/sync.mjs \
+            tools/local-erd/schema-replay.mjs \
+            tools/local-erd/state-paths.mjs \
+            tools/local-erd/keeperd-version.mjs \
+            tools/local-erd/introspect.sql \
             tools/local-erd/domain-layout.mjs \
             tools/local-erd/domain-layout-prompt.mjs \
             tools/local-erd/domain-layout-semantics.js \
@@ -119,7 +124,7 @@ jobs:
           do
             grep -Fxq "keeperd-v${VERSION}/${REQUIRED}" <<< "${CONTENTS}"
           done
-          if grep -E '/(node_modules|\.git|\.local-erd)(/|$)|\.test\.(mjs|js)$|/generate-metadata-queries\.mjs$|/\.env[^/]*$|/ai-credentials\.json$|/diagnostics\.sqlite[^/]*$' <<< "${CONTENTS}"; then
+          if grep -E '/(node_modules|\.git|\.local-erd)(/|$)|\.test\.(mjs|js)$|/generate-metadata-queries\.mjs$|/\.env[^/]*$|/ai-credentials\.json$|/diagnostics\.sqlite[^/]*$|/fixtures/|/dist/data/' <<< "${CONTENTS}"; then
             echo 'Release archive contains a forbidden path.' >&2
             exit 1
           fi
