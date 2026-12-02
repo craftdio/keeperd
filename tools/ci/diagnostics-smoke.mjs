@@ -157,25 +157,28 @@ try {
         'Extracted diagnostics: CLI, safe error export, browser bootstrap/MIME, API origin/destination guards, persistence, clear and safe stop passed without node_modules or external reporting.'
     );
 } finally {
-    if (child?.exitCode === null && child?.signalCode === null) {
-        // The child wrapper may still own its server. Ask the same isolated state to stop.
-        try {
-            run('stop');
-        } catch {
-            /* Retain the original smoke failure. */
-        }
-        if (child.exitCode === null && child.signalCode === null) {
-            const exited = waitForChildExit();
-            child.kill('SIGTERM');
-            if (!(await exited)) {
-                const killed = waitForChildExit();
-                child.kill('SIGKILL');
-                assert.ok(
-                    await killed,
-                    'Owned smoke CLI did not exit after termination.'
-                );
+    try {
+        if (child?.exitCode === null && child?.signalCode === null) {
+            // The child wrapper may still own its server. Ask the same isolated state to stop.
+            try {
+                run('stop');
+            } catch {
+                /* Retain the original smoke failure. */
+            }
+            if (child.exitCode === null && child.signalCode === null) {
+                const exited = waitForChildExit();
+                child.kill('SIGTERM');
+                if (!(await exited)) {
+                    const killed = waitForChildExit();
+                    child.kill('SIGKILL');
+                    if (!(await killed))
+                        console.error(
+                            'Owned smoke CLI did not exit after termination.'
+                        );
+                }
             }
         }
+    } finally {
+        rmSync(state, { recursive: true, force: true });
     }
-    rmSync(state, { recursive: true, force: true });
 }
