@@ -87,16 +87,6 @@ export function lightSelection(
         entry?.models.find((item) => item.id === 'default');
     return model ? { connection, model: model.id } : undefined;
 }
-export function contextSelection(
-    connections: AIConnection[],
-    primary: AISelection
-): AISelection {
-    for (const connection of ['openai-api', 'codex-cli'] as const) {
-        const selection = { connection, model: 'gpt-6-luna' };
-        if (canUseSelection(connections, selection)) return selection;
-    }
-    return lightSelection(connections, primary.connection) ?? primary;
-}
 export function initialSelection(
     connections: AIConnection[]
 ): AISelection | undefined {
@@ -108,6 +98,31 @@ export function initialSelection(
         const suggested = lightSelection(connections, connection.id);
         if (suggested) return suggested;
     }
+}
+// Implicit automation uses an installed CLI account, never an API key merely
+// discovered on this computer. Explicit saved repository choices take priority.
+export function automaticCLISelection(
+    connections: AIConnection[],
+    lightweight = true
+): AISelection | undefined {
+    const clis = connections.filter((entry) => entry.kind === 'cli');
+    if (lightweight) {
+        for (const id of ['codex-cli', 'claude-cli', 'agy-cli'] as const) {
+            const choice = lightSelection(clis, id);
+            if (choice) return choice;
+        }
+    }
+    return (
+        initialSelection(clis) ??
+        clis
+            .flatMap((entry) =>
+                entry.models.map((model) => ({
+                    connection: entry.id,
+                    model: model.id,
+                }))
+            )
+            .find((choice) => canUseSelection(clis, choice))
+    );
 }
 export const selectionValue = ({ connection, model }: AISelection) =>
     connection === 'openai-api' ? model : `${connection}::${model}`;
@@ -122,10 +137,9 @@ export function selectionFromValue(value: string): AISelection {
 }
 export function selectionLabel(
     connections: AIConnection[],
-    selection: AISelection,
-    decisions = false
+    selection: AISelection
 ) {
     const entry = connections.find((item) => item.id === selection.connection);
     const model = entry?.models.find((item) => item.id === selection.model);
-    return `${entry?.label ?? selection.connection} · ${model?.name ?? selection.model}${decisions && selection.connection === 'openai-api' && selection.model === 'gpt-6-luna' ? ' · Decisions API' : ''}`;
+    return `${entry?.label ?? selection.connection} · ${model?.name ?? selection.model}`;
 }

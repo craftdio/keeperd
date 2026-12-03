@@ -282,6 +282,11 @@ it('persists an already-classified new table and consumes pending through real s
             domainLayouts: { [repository]: { autoArrange: true } },
         },
     });
+    fixture.store.mutate({
+        revision: fixture.store.view().revision,
+        action: 'updateTable',
+        params: { id: 'users', attributes: { x: diagram.tables[0].x + 1 } },
+    });
     const fresh = { ...diagram.tables[0], id: 'fresh', name: 'new_accounts' };
     fixture.store.syncSnapshots({
         snapshots: [
@@ -721,6 +726,8 @@ it('refreshes repository domains from a scoped read even when migration cached a
     expect(scope).toEqual({
         key: 'https://github.com/example/backend',
         managed: true,
+        preserveLayout: true,
+        initialized: true,
         domains: [{ id: 'identity', name: 'Identity', color: '#6366f1' }],
         pendingTableIds: [],
     });
@@ -729,4 +736,26 @@ it('refreshes repository domains from a scoped read even when migration cached a
             String(url).includes('business-domains')
         )
     ).toBe(true);
+});
+
+it('preserves generated-layout provenance through the actual server storage adapter', async () => {
+    scopedServer();
+    await client();
+    const { createServerStorage } =
+        await import('../../src/context/storage-context/server-storage.ts');
+    const storage = createServerStorage();
+    const generated = {
+        ...diagram,
+        id: 'fresh-schema',
+        tables: [{ ...diagram.tables[0], id: 'fresh-users' }],
+        relationships: [],
+    };
+    await storage.addDiagram({ diagram: generated, generatedLayout: true });
+    const scope = await storage.getDomainLayoutScope(generated.id);
+    expect(scope).toMatchObject({
+        managed: false,
+        preserveLayout: false,
+        initialized: false,
+        pendingTableIds: ['fresh-users'],
+    });
 });

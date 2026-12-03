@@ -85,3 +85,31 @@ it('does not lose IDs with 1000 nonuniform owned tables or depend on input order
         new Map(reversed.children!.map((n) => [n.id, [n.x, n.y]]))
     );
 });
+it.each([
+    { x: -1, y: 0 },
+    { x: 1, y: 0 },
+    { x: 0, y: -1 },
+    { x: 0, y: 1 },
+])(
+    'places the entry on the boundary facing %j with explanatory tables behind it',
+    (direction) => {
+        const input = star(7);
+        const out = layoutBusinessBranches(
+            input.group,
+            input.ownership,
+            input.edges,
+            new Map([['0000', direction]])
+        );
+        const root = out.children!.find((n) => n.id === '0000')!;
+        for (const node of out.children!.filter((n) => n.id !== root.id)) {
+            if (direction.x < 0)
+                expect(node.x!).toBeGreaterThanOrEqual(root.x! + root.width!);
+            if (direction.x > 0)
+                expect(node.x! + node.width!).toBeLessThanOrEqual(root.x!);
+            if (direction.y < 0)
+                expect(node.y!).toBeGreaterThanOrEqual(root.y! + root.height!);
+            if (direction.y > 0)
+                expect(node.y! + node.height!).toBeLessThanOrEqual(root.y!);
+        }
+    }
+);

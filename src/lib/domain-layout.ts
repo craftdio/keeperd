@@ -21,6 +21,10 @@ import type { BusinessDomainSummary } from './domain/business-domain';
 
 export { taxonomyColor };
 export const maxDomainRequestBytes = 2 * 1024 * 1024;
+const namedGroup = z.object({
+    id: z.string().min(1).max(100),
+    name: z.string().min(1).max(120),
+});
 export const domainClassificationSchema = z.object({
     model: z.string(),
     guidanceStatus: z.enum(['not_provided', 'applied', 'ignored']).optional(),
@@ -28,10 +32,16 @@ export const domainClassificationSchema = z.object({
         .array(z.object({ id: z.string().min(1), name: z.string().min(1) }))
         .min(1)
         .max(maxBusinessDomains),
+    placementGroups: z
+        .array(namedGroup)
+        .min(1)
+        .max(maxBusinessDomains)
+        .optional(),
     assignments: z.array(
         z.object({
             tableId: z.string(),
             domainId: z.string(),
+            placementGroupId: z.string().min(1).max(100).optional(),
             role: z.enum(['core', 'association', 'taxonomy']),
             confidence: z.enum(['high', 'medium', 'low']),
             reason: z.string(),
@@ -52,6 +62,10 @@ export function validateClassification(
     const ids = new Set(tables.map((table) => table.id));
     const domains = new Set(result.domains.map((domain) => domain.id));
     const used = new Set<string>();
+    const groups = new Set(placementGroups(result).map((g) => g.id));
+    const usedGroups = new Set<string>();
+    if (groups.size !== placementGroups(result).length)
+        throw new Error('Duplicate placement group');
     if (
         domains.size !== result.domains.length ||
         result.assignments.length !== tables.length
@@ -61,15 +75,27 @@ export function validateClassification(
         if (!ids.delete(item.tableId) || !domains.has(item.domainId))
             throw new Error('Invalid table assignment');
         used.add(item.domainId);
+        if (!groups.has(placementGroupId(item)))
+            throw new Error('Invalid placement group');
+        usedGroups.add(placementGroupId(item));
     }
     if (
         ids.size ||
         used.size !== domains.size ||
+        usedGroups.size !== groups.size ||
         !validLayoutSemantics(result.assignments)
     )
         throw new Error('Incomplete domain coverage');
     return result;
 }
+
+// Legacy classifications use their color domain as the spatial group.
+export const placementGroupId = (assignment: {
+    domainId: string;
+    placementGroupId?: string;
+}) => assignment.placementGroupId ?? assignment.domainId;
+export const placementGroups = (result: DomainClassification) =>
+    result.placementGroups ?? result.domains;
 
 export function domainColors(
     result: DomainClassification
@@ -152,11 +178,48 @@ export function domainSchemaInput(
     };
 }
 
+// A compact view of the actual map, separate from the authoritative schema.
+// Never spread the full diagram or arbitrary metadata into an AI request.
+export function domainLayoutSnapshot(
+    tables: DBTable[],
+    source: 'diagram' | 'preview'
+) {
+    const ids = new Set(tables.map((table) => table.id));
+    return {
+        source,
+        tables: tables.map((table) => ({
+            tableId: table.id,
+            x: table.x,
+            y: table.y,
+            ...getTableDimensions(table),
+            color: table.color,
+            ...(table.businessDomain
+                ? {
+                      domain: {
+                          id: table.businessDomain.id,
+                          name: table.businessDomain.name,
+                      },
+                      placementGroup: table.businessDomain.placementGroup,
+                      role: table.businessDomain.role,
+                      layoutRole: table.businessDomain.layoutRole,
+                      anchorTableId:
+                          table.businessDomain.anchorTableId &&
+                          ids.has(table.businessDomain.anchorTableId) &&
+                          table.businessDomain.anchorTableId !== table.id
+                              ? table.businessDomain.anchorTableId
+                              : null,
+                  }
+                : {}),
+        })),
+    };
+}
+
 export function serializeDomainSchemaInput(
     input: ReturnType<typeof domainSchemaInput> & {
         model?: DomainModel;
         connection?: AIConnectionId;
         contextCheck?: AISelection;
+        currentLayout?: ReturnType<typeof domainLayoutSnapshot>;
         refinement?: {
             sessionId: string;
             instructions: string[];
@@ -165,7 +228,11 @@ export function serializeDomainSchemaInput(
         mode?: 'incremental';
         targetTableIds?: string[];
         knownDomains?: BusinessDomainSummary[];
-        existingAssignments?: { tableId: string; domainId: string }[];
+        existingAssignments?: {
+            tableId: string;
+            domainId: string;
+            placementGroup?: { id: string; name: string };
+        }[];
     }
 ) {
     const body = JSON.stringify(input);
@@ -190,6 +257,7 @@ export function domainLayoutFingerprint(
 
 export interface DomainCluster {
     id: string;
+    name?: string;
     x: number;
     y: number;
     width: number;
@@ -233,12 +301,12 @@ export function arrangeDomainTables({
     );
     const byId = new Map(tables.map((table) => [table.id, table]));
     const groups = new Map(
-        result.domains.map((domain) => [
+        placementGroups(result).map((domain) => [
             domain.id,
             tables.filter(
                 (table) =>
                     !pinned.has(table.id) &&
-                    assignments.get(table.id)!.domainId === domain.id
+                    placementGroupId(assignments.get(table.id)!) === domain.id
             ),
         ])
     );
@@ -307,8 +375,11 @@ export function arrangeDomainTables({
     for (const rel of links) {
         const source = assignments.get(rel.sourceTableId)!;
         const target = assignments.get(rel.targetTableId)!;
-        if (source.domainId === target.domainId) continue;
-        const pair = [source.domainId, target.domainId].sort();
+        if (placementGroupId(source) === placementGroupId(target)) continue;
+        const pair = [
+            placementGroupId(source),
+            placementGroupId(target),
+        ].sort();
         const key = JSON.stringify(pair);
         const edge = groupedEdges.get(key) ?? {
             source: pair[0],
@@ -326,7 +397,7 @@ export function arrangeDomainTables({
             ...edge,
             weight: edge.weight / 10,
         })),
-        240
+        112
     );
     const positions = new Map<string, { x: number; y: number }>();
     const clusters = blocks.map((block) => {
@@ -337,6 +408,7 @@ export function arrangeDomainTables({
             positions.set(id, { x: x + p.x + 30, y: y + p.y + 50 });
         return {
             id: block.id,
+            name: placementGroups(result).find((g) => g.id === block.id)?.name,
             x,
             y,
             width: block.width,

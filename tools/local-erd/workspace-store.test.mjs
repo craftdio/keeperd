@@ -75,6 +75,8 @@ test('persists domain metadata and repository consent across schema updates, bra
     assert.deepEqual(initial, {
         key: 'https://github.com/example/backend',
         managed: true,
+        preserveLayout: false,
+        initialized: true,
         domains: [{ id: 'identity', name: 'Identity', color: '#6366f1' }],
         pendingTableIds: [],
     });
@@ -176,7 +178,7 @@ test('tracks actual schema additions and never requeues an undone assignment in 
     const scope = () =>
         store.view({ kind: 'business-domains', diagramId: main.id }).value;
     store.syncSnapshots(snapshot(main));
-    assert.deepEqual(scope().pendingTableIds, []);
+    assert.deepEqual(scope().pendingTableIds, [main.tables[0].id]);
     const put = (table) =>
         store.mutate({
             revision: store.view().revision,
@@ -985,4 +987,286 @@ test('same Git commit with a different replay basis refreshes persisted schema i
             files
         )
     );
+});
+
+test('records first-schema and later additions without saved settings while preserving manual layout provenance', (t) => {
+    const f = fixture(t);
+    const first = diagram();
+    const scope = () =>
+        f.store.view({ kind: 'business-domains', diagramId: first.id }).value;
+    f.store.syncSnapshots(snapshot(first));
+    assert.equal(scope().preserveLayout, false);
+    assert.equal(scope().initialized, false);
+    assert.deepEqual(scope().pendingTableIds, [first.tables[0].id]);
+    f.store.mutate({
+        revision: f.store.view().revision,
+        action: 'updateTable',
+        params: {
+            diagramId: first.id,
+            id: first.tables[0].id,
+            attributes: { x: 8000, y: 7000 },
+        },
+    });
+    assert.equal(scope().preserveLayout, true);
+    assert.deepEqual(scope().pendingTableIds, []);
+    const newer = diagram();
+    newer.tables.push({ ...diagram('new').tables[0], name: 'educations' });
+    f.store.syncSnapshots(snapshot(newer, '2'));
+    assert.deepEqual(scope().pendingTableIds, [newer.tables[1].id]);
+    const saved = f.store.view({
+        kind: 'diagram',
+        diagramId: first.id,
+        includes: ['tables'],
+    }).value;
+    assert.equal(saved.tables[0].x, 8000);
+    assert.equal(saved.tables[0].y, 7000);
+    f.reopen();
+    assert.equal(scope().preserveLayout, true);
+    assert.deepEqual(scope().pendingTableIds, [newer.tables[1].id]);
+});
+test('tracks standalone table additions and retains completed classification history after Undo and SQLite reopen', (t) => {
+    const f = fixture(t);
+    const original = diagram('manual', 8000);
+    f.store.mutate({
+        revision: 0,
+        action: 'addDiagram',
+        params: { diagram: original },
+    });
+    const scope = () =>
+        f.store.view({ kind: 'business-domains', diagramId: original.id })
+            .value;
+    assert.equal(scope().managed, false);
+    assert.equal(scope().preserveLayout, true);
+    assert.equal(scope().initialized, false);
+    const fresh = { ...diagram('new').tables[0], name: 'new_records' };
+    f.store.mutate({
+        revision: f.store.view().revision,
+        action: 'addTable',
+        params: { diagramId: original.id, table: fresh },
+    });
+    assert.deepEqual(scope().pendingTableIds, [fresh.id]);
+    const domain = {
+        id: 'records',
+        name: 'Records',
+        color: '#123456',
+        role: 'core',
+        confidence: 'high',
+        reason: 'Records',
+    };
+    f.store.mutate({
+        revision: f.store.view().revision,
+        actions: [...original.tables, fresh].map((table) => ({
+            action: 'putTable',
+            params: {
+                diagramId: original.id,
+                table: { ...table, businessDomain: domain },
+            },
+        })),
+    });
+    assert.equal(scope().initialized, true);
+    assert.deepEqual(scope().pendingTableIds, []);
+    f.store.mutate({
+        revision: f.store.view().revision,
+        actions: [...original.tables, fresh].map((table) => ({
+            action: 'putTable',
+            params: { diagramId: original.id, table },
+        })),
+    });
+    assert.equal(scope().domains.length, 0);
+    assert.equal(scope().initialized, true);
+    assert.deepEqual(scope().pendingTableIds, []);
+    f.reopen();
+    assert.equal(scope().initialized, true);
+    assert.deepEqual(scope().pendingTableIds, []);
+});
+
+test('marks new SQL/DBML diagrams as generated while JSON and template layouts retain their positions', (t) => {
+    const f = fixture(t);
+    const generated = diagram('from-sql');
+    f.store.mutate({
+        revision: 0,
+        action: 'addDiagram',
+        params: { diagram: generated, generatedLayout: true },
+    });
+    const fresh = f.store.view({
+        kind: 'business-domains',
+        diagramId: generated.id,
+    }).value;
+    assert.equal(fresh.preserveLayout, false);
+    assert.equal(fresh.initialized, false);
+    assert.deepEqual(fresh.pendingTableIds, [generated.tables[0].id]);
+    const manual = { ...diagram('imported-json', 8000), generatedLayout: true };
+    f.store.mutate({
+        revision: f.store.view().revision,
+        action: 'addDiagram',
+        params: { diagram: manual },
+    });
+    const imported = f.store.view({
+        kind: 'business-domains',
+        diagramId: manual.id,
+    }).value;
+    assert.equal(imported.preserveLayout, true);
+    assert.deepEqual(imported.pendingTableIds, []);
+    assert.equal(
+        f.store.view({
+            kind: 'diagram',
+            diagramId: manual.id,
+            includes: ['tables'],
+        }).value.tables[0].x,
+        8000
+    );
+});
+
+test('deleting and reimporting a standalone diagram clears its old automatic initialization state', (t) => {
+    const f = fixture(t);
+    const imported = diagram('same-id');
+    f.store.mutate({
+        revision: 0,
+        action: 'addDiagram',
+        params: { diagram: imported },
+    });
+    f.store.mutate({
+        revision: f.store.view().revision,
+        action: 'putTable',
+        params: {
+            diagramId: imported.id,
+            table: {
+                ...imported.tables[0],
+                businessDomain: {
+                    id: 'identity',
+                    name: 'Identity',
+                    color: '#123456',
+                    role: 'core',
+                    confidence: 'high',
+                    reason: 'Identity',
+                },
+            },
+        },
+    });
+    assert.equal(
+        f.store.view({ kind: 'business-domains', diagramId: imported.id }).value
+            .initialized,
+        true
+    );
+    f.store.mutate({
+        revision: f.store.view().revision,
+        action: 'deleteDiagram',
+        params: { id: imported.id },
+    });
+    f.store.mutate({
+        revision: f.store.view().revision,
+        action: 'addDiagram',
+        params: { diagram: imported },
+    });
+    assert.equal(
+        f.store.view({ kind: 'business-domains', diagramId: imported.id }).value
+            .initialized,
+        false
+    );
+});
+
+test('keeps new-table work after naming a table and detects DBML replacement additions', (t) => {
+    const f = fixture(t);
+    const original = diagram('manual', 8000);
+    original.tables[0].businessDomain = {
+        id: 'identity',
+        name: 'Identity',
+        color: '#123456',
+        role: 'core',
+        confidence: 'high',
+        reason: 'Identity',
+    };
+    const mutate = (action, params) =>
+        f.store.mutate({
+            revision: f.store.view().revision,
+            action,
+            params,
+        });
+    const scope = () =>
+        f.store.view({
+            kind: 'business-domains',
+            diagramId: original.id,
+        }).value;
+    mutate('addDiagram', { diagram: original });
+    const fresh = { ...diagram('new').tables[0], name: 'table_2' };
+    mutate('addTable', { diagramId: original.id, table: fresh });
+    mutate('updateTable', {
+        diagramId: original.id,
+        id: fresh.id,
+        attributes: { name: 'profiles', schema: 'account' },
+    });
+    assert.deepEqual(scope().pendingTableIds, [fresh.id]);
+    const current = f.store.view().diagrams[0];
+    const added = { ...diagram('from-dbml').tables[0], name: 'organizations' };
+    mutate('replaceDiagram', {
+        id: original.id,
+        diagram: {
+            ...current,
+            tables: [...current.tables, added],
+        },
+    });
+    assert.deepEqual(scope().pendingTableIds, [fresh.id, added.id]);
+    assert.deepEqual(f.store.view().diagrams[0].tables[0], original.tables[0]);
+    f.reopen();
+    assert.deepEqual(scope().pendingTableIds, [fresh.id, added.id]);
+    mutate('updateTable', {
+        diagramId: original.id,
+        id: fresh.id,
+        attributes: { name: 'renamed_and_manually_moved', x: 9999 },
+    });
+    assert.deepEqual(scope().pendingTableIds, [added.id]);
+});
+
+test('history restoration preserves existing pending work without inventing a new automatic job', (t) => {
+    const f = fixture(t),
+        original = diagram('history');
+    const mutate = (action, params) =>
+        f.store.mutate({
+            revision: f.store.view().revision,
+            action,
+            params,
+        });
+    mutate('addDiagram', { diagram: { ...original, tables: [] } });
+    const restore = () =>
+        mutate('addTable', {
+            diagramId: original.id,
+            table: original.tables[0],
+            restoring: true,
+        });
+    const remove = () =>
+        mutate('deleteTable', {
+            diagramId: original.id,
+            id: original.tables[0].id,
+        });
+    const scope = () =>
+        f.store.view({ kind: 'business-domains', diagramId: original.id })
+            .value;
+    // Restoring a genuinely pending table must preserve its pre-delete state.
+    mutate('addTable', { diagramId: original.id, table: original.tables[0] });
+    remove();
+    restore();
+    assert.deepEqual(scope().pendingTableIds, [original.tables[0].id]);
+    // Once classification consumed the marker, undoing that layout and restoring
+    // Add Table must not create a second inference request.
+    mutate('putTable', {
+        diagramId: original.id,
+        table: {
+            ...original.tables[0],
+            businessDomain: {
+                id: 'identity',
+                name: 'Identity',
+                color: '#123456',
+                role: 'core',
+                confidence: 'high',
+                reason: 'Identity',
+            },
+        },
+    });
+    mutate('putTable', { diagramId: original.id, table: original.tables[0] });
+    assert.deepEqual(scope().pendingTableIds, []);
+    remove();
+    restore();
+    assert.deepEqual(scope().pendingTableIds, []);
+    f.reopen();
+    assert.deepEqual(scope().pendingTableIds, []);
 });

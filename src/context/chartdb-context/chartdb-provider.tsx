@@ -307,13 +307,17 @@ export const ChartDBProvider: React.FC<
             await Promise.all([
                 db.updateDiagram({ id: diagramId, attributes: { updatedAt } }),
                 ...tablesToAdd.map((table) =>
-                    db.addTable({ diagramId, table })
+                    db.addTable({
+                        diagramId,
+                        table,
+                        restoring: options.restoring,
+                    })
                 ),
             ]);
 
             events.emit({
                 action: 'add_tables',
-                data: { tables: tablesToAdd },
+                data: { tables: tablesToAdd, restoring: options.restoring },
             });
 
             if (options.updateHistory) {

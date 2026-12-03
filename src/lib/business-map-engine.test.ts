@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import { computeBusinessMap } from './business-map-engine';
 import {
@@ -84,6 +84,43 @@ const sample = (subject: string) => {
     };
 };
 describe('business map coverage and obstacle routing', () => {
+    it('continues a preview without moving any table for a reason-only correction and retains every FK', async () => {
+        const input = sample('orders'),
+            elk = new ELK();
+        const first = await computeBusinessMap(input, (g) => elk.layout(g));
+        const { annotateDomainTables } =
+            await import('./incremental-domain-layout');
+        const current = annotateDomainTables(
+            first.tables,
+            first.classification,
+            new Map(first.colors)
+        ).map((t) => ({ ...t, x: t.x + 1234, y: t.y - 777 }));
+        const classification = structuredClone(first.classification);
+        classification.assignments[0].reason = 'Clarified business evidence';
+        const unusedLayout = vi.fn();
+        const out = await computeBusinessMap(
+            {
+                ...input,
+                tables: current,
+                classification,
+                previousLayout: {
+                    classification: first.classification,
+                    clusters: first.clusters,
+                },
+            },
+            unusedLayout
+        );
+        expect(unusedLayout).not.toHaveBeenCalled();
+        expect(out.tables.map((t) => [t.id, t.x, t.y, t.color])).toEqual(
+            current.map((t) => [t.id, t.x, t.y, t.color])
+        );
+        expect(out.routes.map((r) => r.id).sort()).toEqual(
+            input.relationships.map((r) => r.id).sort()
+        );
+        expect(out.classification.assignments[0].reason).toBe(
+            'Clarified business evidence'
+        );
+    });
     it.each(['orders', 'courses'])(
         'lays out %s by real domain edges and owned records, with every table and FK',
         async (subject) => {
@@ -407,4 +444,48 @@ describe('business map coverage and obstacle routing', () => {
         expect(out.routes.every((r) => !r.obstructed)).toBe(true);
         expect(performance.now() - start).toBeLessThan(25000);
     }, 30000);
+});
+
+it('keeps one ownership color across separate spatial topics while retaining every table and real FK', async () => {
+    const input = sample('Education');
+    input.classification.domains = [
+        { id: 'people', name: 'People' },
+        { id: 'institutions', name: 'Institutions' },
+        { id: 'reference', name: 'Reference' },
+    ];
+    input.classification.placementGroups = [
+        { id: 'identity-topic', name: 'Identity topic' },
+        { id: 'education-topic', name: 'Education topic' },
+    ];
+    input.classification.assignments = input.classification.assignments.map(
+        (a) => ({
+            ...a,
+            domainId:
+                a.tableId === 'root'
+                    ? 'institutions'
+                    : a.tableId === 'codes'
+                      ? 'reference'
+                      : 'people',
+            placementGroupId:
+                a.tableId === 'account' ? 'identity-topic' : 'education-topic',
+        })
+    );
+    const out = await computeBusinessMap(input, (g) => new ELK().layout(g));
+    expect(
+        out.clusters.find((c) => c.id === 'education-topic')?.tableIds.sort()
+    ).toEqual(['codes', 'details', 'history', 'root']);
+    expect(
+        out.clusters.find((c) => c.id === 'identity-topic')?.tableIds
+    ).toEqual(['account']);
+    const colors = new Map(out.tables.map((t) => [t.id, t.color]));
+    expect(colors.get('account')).toBe(colors.get('details'));
+    expect(colors.get('account')).toBe(colors.get('history'));
+    expect(colors.get('root')).not.toBe(colors.get('details'));
+    expect(colors.get('codes')).toBe('#94a3b8');
+    expect(new Set(out.tables.map((t) => t.id))).toEqual(
+        new Set(input.tables.map((t) => t.id))
+    );
+    expect(new Set(out.routes.map((r) => r.id))).toEqual(
+        new Set(input.relationships.map((r) => r.id))
+    );
 });

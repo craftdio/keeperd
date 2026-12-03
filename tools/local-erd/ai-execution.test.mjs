@@ -132,7 +132,7 @@ test('stream logs redact secrets split across chunks and stop at a bounded size'
         '[REDACTED]'
     );
 });
-test('refinement carries the complete previous classification and rejects omissions before inference', async () => {
+test('refinement carries every previous assignment without redundant evidence and rejects omissions before inference', async () => {
     const refinement = {
         sessionId: 'work-1',
         instructions: ['Separate the order lifecycle'],
@@ -153,7 +153,12 @@ test('refinement carries the complete previous classification and rejects omissi
         }
     );
     assert.equal(output.assignments.length, 1);
-    assert.deepEqual(seen.refinement_request, refinement);
+    const compact = structuredClone(refinement);
+    for (const assignment of compact.previousResult.assignments) {
+        delete assignment.reason;
+        delete assignment.confidence;
+    }
+    assert.deepEqual(seen.refinement_request, compact);
     assert.equal(seen.schema_data.refinement, undefined);
     assert(events.some((e) => e.kind === 'request'));
     assert(events.some((e) => e.stage === 'validation'));
@@ -171,12 +176,12 @@ test('refinement carries the complete previous classification and rejects omissi
             ...input,
             refinement: {
                 ...refinement,
-                instructions: Array(9).fill('adjust'),
+                instructions: ['adjust', null],
             },
         })
     );
 });
-test('HTTP stream publishes actual requests and output before completion, redacts keys and aborts disconnects', async () => {
+test('HTTP stream publishes short public messages immediately, redacts keys and aborts disconnects', async () => {
     const key = 'sk-proj-TESTSECRET123456789';
     let release;
     const gate = new Promise((resolve) => (release = resolve));
@@ -194,8 +199,8 @@ test('HTTP stream publishes actual requests and output before completion, redact
             execute: async (_selection, task) => {
                 aborted = task.signal;
                 task.onProgress({
-                    kind: 'output',
-                    text: ('visible ' + key + ' ').repeat(80),
+                    kind: 'message',
+                    text: 'visible progress ' + key,
                 });
                 await gate;
                 return result;
@@ -223,7 +228,7 @@ test('HTTP stream publishes actual requests and output before completion, redact
         assert.equal(response.status, 200);
         const reader = response.body.getReader();
         let text = '';
-        while (!text.includes('"kind":"output"')) {
+        while (!text.includes('"kind":"message"')) {
             const chunk = await reader.read();
             text += new TextDecoder().decode(chunk.value);
         }
@@ -241,6 +246,37 @@ test('HTTP stream publishes actual requests and output before completion, redact
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));
     }
+});
+
+test('retains the actual resolved CLI model through later progress events instead of reverting to its alias', async () => {
+    const events = [];
+    await classifyDomains(
+        { ...input, connection: 'claude-cli', model: 'default' },
+        {
+            onExecution: (event) => events.push(event),
+            execute: async (_selection, task) => {
+                task.onProgress({
+                    kind: 'process',
+                    event: 'initialized',
+                    model: 'resolved-claude-model',
+                });
+                task.onProgress({
+                    kind: 'message',
+                    text: 'Checking business boundaries',
+                });
+                task.onProgress({ kind: 'process', event: 'completed' });
+                return result;
+            },
+        }
+    );
+    const initialized = events.findIndex((e) => e.event === 'initialized');
+    assert(initialized >= 0);
+    assert(
+        events
+            .slice(initialized)
+            .filter((e) => e.model)
+            .every((e) => e.model === 'resolved-claude-model')
+    );
 });
 
 test('a malformed provider stream cancels the upstream reader', async () => {

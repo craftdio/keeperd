@@ -35,7 +35,7 @@ test('model discovery reads all provider pages without putting credentials in UR
     assert.equal(requests, 2);
 });
 
-test('an OpenAI API key routes Luna context checks to native Decisions even when classification uses Gemini', async () => {
+test('legacy context-check settings never add a hidden provider call or discard user requirements', async () => {
     let checks = 0;
     let generations = 0;
     const result = await classifyDomains(
@@ -66,7 +66,11 @@ test('an OpenAI API key routes Luna context checks to native Decisions even when
                     ],
                 });
             },
-            execute: async (selection) => {
+            execute: async (selection, task) => {
+                assert.equal(
+                    task.input.business_guidance,
+                    'Schools own education records'
+                );
                 generations++;
                 assert.deepEqual(selection, {
                     connection: 'gemini-api',
@@ -88,29 +92,8 @@ test('an OpenAI API key routes Luna context checks to native Decisions even when
         }
     );
     assert.equal(result.guidanceStatus, 'applied');
-    assert.equal(checks, 1);
+    assert.equal(checks, 0);
     assert.equal(generations, 1);
-});
-
-test('a CLI login never substitutes for a missing API key on an explicitly selected Decisions route', async () => {
-    await assert.rejects(
-        classifyDomains(
-            {
-                connection: 'codex-cli',
-                model: 'gpt-6-luna',
-                contextCheck: { connection: 'openai-api', model: 'gpt-6-luna' },
-                guidance: 'School context',
-                tables: [{ id: 'school', name: 'school', fields: [] }],
-                relationships: [],
-            },
-            {
-                execute: async () => {
-                    throw new Error('must not run');
-                },
-            }
-        ),
-        { code: 'AI_LAYOUT_KEY_REQUIRED' }
-    );
 });
 
 test('API adapters keep keys in headers and normalize complete structured responses', async () => {
@@ -361,7 +344,7 @@ test('context-check account restrictions retain their actionable code before ful
     assert.equal(calls, 1);
 });
 
-test('non-OpenAI classification checks context through the chosen connection with no hidden OpenAI dependency', async () => {
+test('non-OpenAI classification receives the exact request with no extra relevance stage', async () => {
     const calls = [];
     const result = await classifyDomains(
         {
@@ -375,8 +358,10 @@ test('non-OpenAI classification checks context through the chosen connection wit
         {
             execute: async (selection, task) => {
                 calls.push(selection);
-                if (calls.length === 1) return { relevance: 'uncertain' };
-                assert.equal(task.input.business_guidance, '');
+                assert.equal(
+                    task.input.business_guidance,
+                    'a completely unrelated request'
+                );
                 return {
                     domains: [{ id: 'education', name: 'Education' }],
                     assignments: [
@@ -392,14 +377,13 @@ test('non-OpenAI classification checks context through the chosen connection wit
             },
         }
     );
-    assert.equal(result.guidanceStatus, 'ignored');
+    assert.equal(result.guidanceStatus, 'applied');
     assert.deepEqual(calls, [
-        { connection: 'gemini-api', model: 'gemini-fast' },
         { connection: 'gemini-api', model: 'gemini-fast' },
     ]);
 });
 
-test('invalid context decisions stop before classification; refusal and truncation never become usable data', async () => {
+test('invalid classification, refusal and truncation never become usable data', async () => {
     let calls = 0;
     await assert.rejects(
         classifyDomains(
@@ -417,7 +401,7 @@ test('invalid context decisions stop before classification; refusal and truncati
                 },
             }
         ),
-        { code: 'AI_LAYOUT_CONTEXT_CHECK_FAILED' }
+        { code: 'AI_LAYOUT_INVALID_RESULT' }
     );
     assert.equal(calls, 1);
     for (const [connection, data, code] of [

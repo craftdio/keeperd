@@ -30,7 +30,7 @@ export type ChartDBEventBase<T extends ChartDBEventType, D> = {
 
 export type CreateTableEvent = ChartDBEventBase<
     'add_tables',
-    { tables: DBTable[] }
+    { tables: DBTable[]; restoring?: boolean }
 >;
 
 export type UpdateTableEvent = ChartDBEventBase<
@@ -114,7 +114,7 @@ export interface ChartDBContext {
     ) => Promise<void>;
     addTables: (
         tables: DBTable[],
-        options?: { updateHistory: boolean }
+        options?: { updateHistory: boolean; restoring?: boolean }
     ) => Promise<void>;
     getTable: (id: string) => DBTable | null;
     removeTable: (

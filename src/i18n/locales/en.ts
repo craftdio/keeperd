@@ -11,15 +11,26 @@ export const en = {
                 coverage:
                     '{{count}} / {{total}} tables · {{links}} relationships',
                 assignments: 'Domains and assignments · {{count}} tables',
-                adjust: 'Adjust this map',
+                adjust: 'Edit this preview',
                 adjust_placeholder:
                     'Describe the business boundary or grouping you want to change…',
                 session_note:
-                    'Continues from the last validated result. Up to 8 adjustments per work session; closing this window clears the session.',
+                    'Edits the preview on the right, including your latest corrections. Continue adjusting while this window is open; closing it clears the conversation. Your saved ERD changes only when you apply.',
                 continue: 'Send adjustment',
             },
             execution: {
-                title: 'Execution details',
+                title: 'Execution conversation',
+                you: 'You',
+                initial_request: 'Arrange tables by business domain.',
+                raw: 'Prompt and result data',
+                result: 'Classification JSON',
+                process: 'Started CLI',
+                tool_running: 'Running',
+                tool_completed: 'Completed',
+                tool_requested: 'Requested',
+                tool_failed: 'Failed',
+                waiting: 'Waiting for the model’s response…',
+                truncated: 'The displayed output reached its length limit.',
                 prompt: 'Sent prompt',
                 turn: 'Turn {{count}}',
                 session_help:
@@ -99,24 +110,26 @@ export const en = {
             connection_recommended: 'Recommended',
             stored_domains: 'Saved domains',
             incremental_model: 'New-table classification model',
-            auto_arrange: 'Automatically place new tables after branch updates',
+            auto_arrange: 'Arrange schemas and new tables automatically',
             auto_arrange_help:
-                'Apply a full classification once. Branch updates then preserve existing positions and place only new tables, reusing or creating domains. The selected connection’s usage limits apply.',
+                'A connected CLI is used by default without applying or saving settings first. New schemas are arranged by business meaning. Existing manual positions and colors are preserved; only new tables move beside related topics. This switch is saved immediately. The connection’s usage limits apply.',
             save_preferences: 'Save settings',
             preferences_saved:
                 'Settings saved for this repository. Existing positions were not changed.',
             incremental_running:
-                'Placing new tables… Click to cancel and review',
-            incremental_applied: 'Placed {{count}} new tables',
-            incremental_failed: 'New tables need attention',
-            incremental_retry: 'Retry new tables only',
+                'Arranging the ERD… Click to cancel and review',
+            incremental_applied: 'Automatically placed {{count}} tables',
+            draft_pending:
+                'Name or define the new table to continue automatic layout.',
+            incremental_failed: 'Automatic layout needs attention',
+            incremental_retry: 'Retry automatic layout',
             retry_saving: 'Retry saving',
             incremental_review:
                 '{{count}} new assignments need review. Check their reasons or classify again to correct them.',
             checking: 'Checking AI configuration…',
             key_required:
                 'Choose a connection below. Add an API key or sign in to a supported CLI, then refresh.',
-            guidance: 'Business context (optional)',
+            guidance: 'Your request (optional)',
             guidance_ignored:
                 'The context was unrelated or unclear, so classification used schema evidence only.',
             guidance_placeholder:
@@ -138,6 +151,8 @@ export const en = {
             cancel: 'Cancel',
             generate: 'Classify domains',
             regenerate: 'Classify again',
+            restart: 'Start again from current ERD',
+            retry_placement: 'Retry layout calculation',
             apply: 'Apply colors & layout',
             saving: 'Saving…',
             errors: {
@@ -171,6 +186,10 @@ export const en = {
                     'The request exceeds 1,000 tables or 2 MiB of metadata. Turn off comments or use a smaller diagram.',
                 AI_LAYOUT_INVALID_INPUT:
                     'Schema metadata is invalid or exceeds the supported limits (1,000 tables).',
+                AI_LAYOUT_CONTEXT_TOO_LARGE:
+                    'The schema, preview and conversation exceed the AI input budget even without optional comments. Shorten the request, apply the current preview and start a new conversation, or use a smaller diagram. No tables were omitted and no AI call was made.',
+                AI_LAYOUT_CONTEXT_CHECK_TOO_LARGE:
+                    'The schema and business context exceed the context-check budget. Clear the optional business context or use a smaller diagram. No AI call was made.',
                 AI_LAYOUT_INCOMPLETE:
                     'The classification did not complete. Try a smaller diagram.',
                 AI_LAYOUT_REFUSED:
@@ -180,7 +199,7 @@ export const en = {
                 AI_LAYOUT_UNAVAILABLE:
                     'The AI request timed out or could not connect. Try again later.',
                 AI_LAYOUT_STALE:
-                    'The diagram changed after classification started. Classify again to use the current diagram.',
+                    'The diagram changed after classification started. Choose “Start again from current ERD” to use its current contents.',
                 AI_LAYOUT_SAVE_FAILED:
                     'The layout could not be saved. Check the workspace connection before continuing.',
                 AI_LAYOUT_FAILED:

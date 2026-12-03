@@ -11,6 +11,12 @@ export const businessDomainSchema = z.object({
         .enum(['root', 'detail', 'history', 'reference', 'bridge'])
         .optional(),
     anchorTableId: z.string().nullable().optional(),
+    placementGroup: z
+        .object({
+            id: z.string().min(1).max(100),
+            name: z.string().min(1).max(120),
+        })
+        .optional(),
 });
 export type BusinessDomain = z.infer<typeof businessDomainSchema>;
 export type BusinessDomainSummary = Pick<
@@ -22,6 +28,9 @@ export interface DomainLayoutScope {
     managed: boolean;
     domains: BusinessDomainSummary[];
     pendingTableIds?: string[];
+    // Proven user edits/imported layouts survive automatic classification.
+    preserveLayout?: boolean;
+    initialized?: boolean;
 }
 
 // Includes assignments retained for tables absent from the current branch.

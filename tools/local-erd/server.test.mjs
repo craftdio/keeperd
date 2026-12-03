@@ -45,6 +45,7 @@ test(
             for (const file of [
                 'server.mjs',
                 'domain-layout.mjs',
+                'domain-layout-budget.mjs',
                 'ai-api.mjs',
                 'ai-execution.mjs',
                 'ai-cli.mjs',

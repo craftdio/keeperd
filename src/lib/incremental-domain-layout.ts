@@ -1,3 +1,4 @@
+import { validPlacementIdentities } from '../../tools/local-erd/domain-layout-semantics.js';
 import type { DBTable } from './domain/db-table';
 import { getTableDimensions } from './domain/db-table';
 import type { DBRelationship } from './domain/db-relationship';
@@ -9,6 +10,8 @@ import {
     domainColors,
     taxonomyColor,
     validateClassification,
+    placementGroups,
+    placementGroupId,
 } from './domain-layout';
 import type { DomainClassification } from './domain-layout';
 import { allocateDomainColors, spatialDomainNeighbors } from './domain-colors';
@@ -22,12 +25,16 @@ export function annotateDomainTables(
     const names = new Map(
         result.domains.map((domain) => [domain.id, domain.name])
     );
+    const groupNames = new Map(
+        placementGroups(result).map((g) => [g.id, g.name])
+    );
     const assignments = new Map(
         result.assignments.map((item) => [item.tableId, item])
     );
     return tables.map((table) => {
         const {
             domainId,
+            placementGroupId: groupId,
             role,
             confidence,
             reason,
@@ -45,6 +52,14 @@ export function annotateDomainTables(
                 reason,
                 layoutRole,
                 anchorTableId,
+                ...(groupId
+                    ? {
+                          placementGroup: {
+                              id: groupId,
+                              name: groupNames.get(groupId)!,
+                          },
+                      }
+                    : {}),
             },
         };
     });
@@ -61,7 +76,8 @@ const box = (table: DBTable): Rect => ({
     x: table.x,
     y: table.y,
     ...getTableDimensions(table),
-    domainId: table.businessDomain?.id,
+    domainId:
+        table.businessDomain?.placementGroup?.id ?? table.businessDomain?.id,
 });
 const overlaps = (a: Rect, b: Rect, gap: number) =>
     a.x < b.x + b.width + gap &&
@@ -178,6 +194,19 @@ export function arrangeNewDomainTables({
         classification,
         tables.filter((table) => targets.has(table.id))
     );
+    if (
+        !validPlacementIdentities(
+            result.placementGroups,
+            tables
+                .filter((t) => !targets.has(t.id))
+                .flatMap((t) =>
+                    t.businessDomain?.placementGroup
+                        ? [t.businessDomain.placementGroup]
+                        : []
+                )
+        )
+    )
+        throw new Error('Existing placement identity changed');
     const known = new Map(
         [
             ...catalog,
@@ -210,6 +239,9 @@ export function arrangeNewDomainTables({
         // are known so the closest existing groups receive greater priority.
         known.set(domain.id, { ...domain, color: '' });
     }
+    const groupNames = new Map(
+        placementGroups(result).map((g) => [g.id, g.name])
+    );
     const assignments = new Map(
         result.assignments.map((item) => [item.tableId, item])
     );
@@ -225,6 +257,7 @@ export function arrangeNewDomainTables({
         .sort((a, b) => a.id.localeCompare(b.id))) {
         const {
             domainId,
+            placementGroupId: groupId,
             role,
             confidence,
             reason,
@@ -241,8 +274,11 @@ export function arrangeNewDomainTables({
                       : []
             )
         );
+        const spatialId = placementGroupId(assignments.get(table.id)!);
         const members = placed.filter(
-            (item) => item.businessDomain?.id === domainId
+            (item) =>
+                (item.businessDomain?.placementGroup?.id ??
+                    item.businessDomain?.id) === spatialId
         );
         const related = members.filter((item) => neighbors.has(item.id));
         const connected = placed.filter((item) => neighbors.has(item.id));
@@ -260,7 +296,7 @@ export function arrangeNewDomainTables({
             anchors,
             occupied,
             protectedRects,
-            domainId
+            spatialId
         );
         const updated: DBTable = {
             ...table,
@@ -274,6 +310,14 @@ export function arrangeNewDomainTables({
                 reason,
                 layoutRole,
                 anchorTableId,
+                ...(groupId
+                    ? {
+                          placementGroup: {
+                              id: groupId,
+                              name: groupNames.get(groupId)!,
+                          },
+                      }
+                    : {}),
             },
         };
         patches.set(table.id, updated);

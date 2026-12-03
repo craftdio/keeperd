@@ -10,15 +10,26 @@ export const ko_KR: LanguageTranslation = {
                 candidate: '배치 제안 · 아직 적용하지 않았습니다',
                 coverage: '테이블 {{count}} / {{total}} · 관계 {{links}}',
                 assignments: '도메인 및 테이블 분류 · {{count}}개',
-                adjust: '이 지도 조정하기',
+                adjust: '이 미리보기에서 수정',
                 adjust_placeholder:
                     '다르게 나누고 싶은 업무 경계나 묶음을 설명해 주세요…',
                 session_note:
-                    '직전 검증 결과를 이어서 조정합니다. 세션당 최대 8회이며, 창을 닫으면 작업 기록이 초기화됩니다.',
+                    '오른쪽 미리보기와 방금 보정한 내용을 이어서 수정합니다. 창이 열려 있는 동안 계속 조정할 수 있고 닫으면 대화가 초기화됩니다. 적용하기 전에는 저장된 ERD가 바뀌지 않습니다.',
                 continue: '조정 요청',
             },
             execution: {
-                title: '실행 상세 보기',
+                title: '실행 대화',
+                you: '나',
+                initial_request: '테이블을 업무 도메인별로 배치합니다.',
+                raw: '프롬프트·결과 데이터',
+                result: '분류 결과 JSON',
+                process: 'CLI 실행',
+                tool_running: '실행 중',
+                tool_completed: '완료',
+                tool_requested: '도구 요청',
+                tool_failed: '실패',
+                waiting: '모델의 응답을 기다리고 있습니다…',
+                truncated: '화면에 표시하는 출력 길이 제한에 도달했습니다.',
                 prompt: '보낸 프롬프트',
                 turn: '실행 {{count}}',
                 session_help:
@@ -98,23 +109,25 @@ export const ko_KR: LanguageTranslation = {
             connection_recommended: '권장 자동',
             stored_domains: '저장된 도메인',
             incremental_model: '신규 테이블 분류 모델',
-            auto_arrange: '브랜치 업데이트 후 신규 테이블 자동 배치',
+            auto_arrange: '스키마·신규 테이블 자동 배치',
             auto_arrange_help:
-                '처음 전체 분류를 적용하면, 이후 브랜치 업데이트에서는 기존 위치를 유지하고 새 테이블만 배치합니다. 맞는 도메인이 없으면 새로 만듭니다. 선택한 연결의 사용 한도가 적용됩니다.',
+                '연결된 CLI로 적용이나 설정 저장 없이 기본 배치합니다. 처음 불러온 스키마는 업무별로 정리하고 수동 배치의 위치·색상은 보존하며 신규 테이블만 관련 주제 옆에 놓습니다. 이 스위치는 즉시 저장됩니다. 연결 계정의 사용 한도가 적용됩니다.',
             save_preferences: '설정 저장',
             preferences_saved:
                 '이 저장소의 설정을 저장했습니다. 기존 위치는 변경하지 않았습니다.',
             incremental_running: '신규 테이블 배치 중… 누르면 취소하고 확인',
             incremental_applied: '신규 {{count}}개 배치 완료',
-            incremental_failed: '신규 테이블 배치 확인 필요',
-            incremental_retry: '신규 테이블만 다시 시도',
+            draft_pending:
+                '새 테이블의 이름이나 구조를 정하면 자동 배치를 이어갑니다.',
+            incremental_failed: '자동 배치 확인 필요',
+            incremental_retry: '자동 배치 다시 시도',
             retry_saving: '저장 다시 시도',
             incremental_review:
                 '신규 분류 {{count}}개는 확인이 필요합니다. 이유를 확인하거나 다시 분류해 수정하세요.',
             checking: 'AI 연결 설정 확인 중…',
             key_required:
                 '아래에서 API 키를 추가하거나 지원하는 CLI에 로그인한 뒤 새로고침해 주세요.',
-            guidance: '비즈니스 맥락 (선택)',
+            guidance: '요구사항 (선택)',
             guidance_ignored:
                 '맥락이 무관하거나 관련성이 불확실해 제외하고 스키마 정보만으로 분류했습니다.',
             guidance_placeholder:
@@ -135,6 +148,8 @@ export const ko_KR: LanguageTranslation = {
             cancel: '취소',
             generate: '도메인 분류',
             regenerate: '다시 분류',
+            restart: '현재 ERD로 다시 시작',
+            retry_placement: '배치 계산 다시 시도',
             apply: '색상·배치 적용',
             saving: '저장 중…',
             errors: {
@@ -147,7 +162,7 @@ export const ko_KR: LanguageTranslation = {
                 AI_LAYOUT_CLI_UNSUPPORTED:
                     '현재 CLI 버전은 필요한 실행 옵션을 지원하지 않습니다. CLI를 업데이트하거나 다른 연결을 선택해 주세요.',
                 AI_LAYOUT_CANCELLED:
-                    '자동 분류를 취소했습니다. 배치를 확인하거나 신규 테이블만 다시 시도하세요. 저장이 이미 시작됐다면 Undo로 이전 위치를 복원할 수 있습니다.',
+                    '자동 분류를 취소했습니다. 배치를 확인하거나 자동 배치 다시 시도하세요. 저장이 이미 시작됐다면 Undo로 이전 위치를 복원할 수 있습니다.',
                 AI_LAYOUT_CONTEXT_CHECK_FAILED:
                     '비즈니스 맥락을 검사하지 못했습니다. 다시 시도하거나 맥락을 비워 주세요.',
                 AI_LAYOUT_CONFIG_ERROR:
@@ -168,6 +183,10 @@ export const ko_KR: LanguageTranslation = {
                     '테이블 1,000개 또는 메타데이터 2MiB를 초과했습니다. 주석 포함을 끄거나 더 작은 다이어그램으로 시도하세요.',
                 AI_LAYOUT_INVALID_INPUT:
                     '스키마 정보가 올바르지 않거나 지원 범위(테이블 1,000개)를 초과했습니다.',
+                AI_LAYOUT_CONTEXT_TOO_LARGE:
+                    '선택적 주석을 제외해도 스키마·미리보기·대화가 AI 입력 예산을 초과합니다. 요청을 줄이거나 현재 미리보기를 적용한 뒤 새 대화를 시작하거나 더 작은 다이어그램을 사용하세요. 테이블 누락이나 AI 호출은 없습니다.',
+                AI_LAYOUT_CONTEXT_CHECK_TOO_LARGE:
+                    '스키마와 비즈니스 맥락이 맥락 검사 예산을 초과합니다. 선택 입력인 비즈니스 맥락을 비우거나 더 작은 다이어그램으로 시도해 주세요. AI 호출은 없습니다.',
                 AI_LAYOUT_INCOMPLETE:
                     '분류 응답이 끝까지 생성되지 않았습니다. 더 작은 다이어그램으로 시도하세요.',
                 AI_LAYOUT_REFUSED: '모델이 이 스키마의 분류를 거절했습니다.',
@@ -176,7 +195,7 @@ export const ko_KR: LanguageTranslation = {
                 AI_LAYOUT_UNAVAILABLE:
                     'AI 연결에 실패했거나 시간이 초과되었습니다. 잠시 후 다시 시도하세요.',
                 AI_LAYOUT_STALE:
-                    '분류를 시작한 뒤 다이어그램이 변경됐습니다. 현재 내용으로 다시 분류하세요.',
+                    '분류를 시작한 뒤 다이어그램이 변경됐습니다. “현재 ERD로 다시 시작”을 눌러 현재 내용으로 분류하세요.',
                 AI_LAYOUT_SAVE_FAILED:
                     '배치를 저장하지 못했습니다. 작업공간 연결을 확인하세요.',
                 AI_LAYOUT_FAILED:

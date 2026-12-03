@@ -10,5 +10,5 @@ export interface ChartDBConfig {
         | 'incrementalConnection'
         | 'contextCheck'
     >;
-    domainLayouts?: Record<string, DomainPreferences>;
+    domainLayouts?: Record<string, Partial<DomainPreferences>>;
 }

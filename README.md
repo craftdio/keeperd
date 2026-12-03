@@ -45,15 +45,15 @@ Turn versioned schemas into ERDs. Sync GitHub or local branches, compare changes
 
 ### What you can do
 
-| Feature           | What it does                                                           |
-| ----------------- | ---------------------------------------------------------------------- |
-| Branch Sync       | Build an ERD from versioned schema files.                              |
-| Local Changes     | Inspect unpushed commits and working schema SQL.                       |
-| Schema Diff       | Highlight added or changed tables and fields.                          |
-| Persistent Layout | Keep table positions, sizes, colors, Areas, and notes across branches. |
-| Local Storage     | Share one local workspace across browsers and profiles.                |
-| Layout Sharing    | Share all or selected table layouts within the same repository.        |
-| Domain Layout     | Organize tables into business maps using personal API keys or supported AI CLIs. |
+| Feature           | What it does                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| Branch Sync       | Build an ERD from versioned schema files.                                             |
+| Local Changes     | Inspect unpushed commits and working schema SQL.                                      |
+| Schema Diff       | Highlight added or changed tables and fields.                                         |
+| Persistent Layout | Keep table positions, sizes, colors, Areas, and notes across branches.                |
+| Local Storage     | Share one local workspace across browsers and profiles.                               |
+| Layout Sharing    | Share all or selected table layouts within the same repository.                       |
+| Domain Layout     | Explore and refine business maps; automatically place new tables with a ready AI CLI. |
 
 <a id="how-to-get-started"></a>
 
@@ -68,6 +68,8 @@ keeperd start
 ```
 
 Open the address printed in your terminal, select a repository and branch, then **Sync**.
+With a compatible authenticated CLI, automatic arrangement is enabled by default. Existing manual layouts keep their positions and colors; newly generated schemas can receive a full business map. The Domain layout dialog pauses background arrangement and lets you review and refine a preview. Schema metadata is sent through the selected connection; provider charges and CLI account limits apply. API keys alone are not selected automatically. See the [AI connection and automatic-layout guide](tools/local-erd/README.md#arrange-tables-by-business-domain).
+
 For GitHub repositories, run `gh auth login` and `gh auth setup-git` first. Local repositories need no GitHub login.
 
 ### 🤸‍♂️ Upgrade

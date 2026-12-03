@@ -156,6 +156,7 @@ jobs:
                     tools/local-erd/keeperd-version.mjs \
                     tools/local-erd/introspect.sql \
                     tools/local-erd/domain-layout.mjs \
+                    tools/local-erd/domain-layout-budget.mjs \
                     tools/local-erd/domain-layout-prompt.mjs \
                     tools/local-erd/domain-layout-semantics.js \
                     tools/local-erd/ai-api.mjs \

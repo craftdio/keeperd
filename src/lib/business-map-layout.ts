@@ -269,7 +269,28 @@ export function placeBusinessGraph(
         };
         let best: Placed | undefined,
             bestCost = Infinity;
-        for (const p of candidates) {
+        // With an actual external entry direction, explanatory children belong
+        // behind that entry. Keep integration tables free to face their own
+        // neighbors; a geometric center is not a mandatory business root.
+        const outward = box.anchor
+            ? options?.directions?.get(box.anchor)
+            : undefined;
+        const behind =
+            anchor &&
+            outward &&
+            !options?.directions?.has(id) &&
+            Math.hypot(outward.x, outward.y) > 0.1
+                ? candidates.filter((p) =>
+                      Math.abs(outward.x) >= Math.abs(outward.y)
+                          ? outward.x < 0
+                              ? p.x >= anchor.x + anchor.width + gap - 1
+                              : p.x + p.width <= anchor.x - gap + 1
+                          : outward.y < 0
+                            ? p.y >= anchor.y + anchor.height + gap - 1
+                            : p.y + p.height <= anchor.y - gap + 1
+                  )
+                : [];
+        for (const p of behind.length ? behind : candidates) {
             const score = cost(p);
             if (score < bestCost) {
                 best = p;

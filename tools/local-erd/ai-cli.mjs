@@ -243,6 +243,16 @@ export function runCLIProcess(
                     progressBuffer = progressBuffer.slice(newline + 1);
                     try {
                         const event = JSON.parse(line);
+                        const publicText = (text) => {
+                            if (typeof text !== 'string' || !text.trim())
+                                return;
+                            onProgress({
+                                kind: /^\s*(?:```(?:json)?\s*)?[{[]/.test(text)
+                                    ? 'output'
+                                    : 'message',
+                                text,
+                            });
+                        };
                         if (event.type === 'system' && event.subtype === 'init')
                             onProgress({
                                 kind: 'process',
@@ -268,17 +278,66 @@ export function runCLIProcess(
                                     item.type === 'text' &&
                                     typeof item.text === 'string'
                                 )
+                                    publicText(item.text);
+                        if (event.type === 'assistant')
+                            for (const item of event.message?.content ?? [])
+                                if (item.type === 'tool_use')
                                     onProgress({
-                                        kind: 'output',
-                                        text: item.text,
+                                        kind: 'activity',
+                                        id: `${child.pid}:${item.id}`,
+                                        event: 'requested',
+                                        message:
+                                            typeof item.input?.command ===
+                                            'string'
+                                                ? item.input.command
+                                                : item.name,
+                                    });
+                        if (event.type === 'user')
+                            for (const item of event.message?.content ?? [])
+                                if (item.type === 'tool_result')
+                                    onProgress({
+                                        kind: 'activity',
+                                        id: `${child.pid}:${item.tool_use_id}`,
+                                        event: item.is_error
+                                            ? 'error'
+                                            : 'completed',
                                     });
                         if (
                             event.type === 'item.completed' &&
                             event.item?.type === 'agent_message'
                         )
+                            publicText(event.item.text);
+                        if (
+                            [
+                                'item.started',
+                                'item.updated',
+                                'item.completed',
+                            ].includes(event.type) &&
+                            [
+                                'command_execution',
+                                'mcp_tool_call',
+                                'tool_call',
+                                'file_change',
+                            ].includes(event.item?.type)
+                        )
                             onProgress({
-                                kind: 'output',
-                                text: event.item.text ?? '',
+                                kind: 'activity',
+                                id: `${child.pid}:${event.item.id}`,
+                                event:
+                                    event.type === 'item.completed'
+                                        ? event.item.status === 'failed' ||
+                                          (typeof event.item.exit_code ===
+                                              'number' &&
+                                              event.item.exit_code !== 0)
+                                            ? 'error'
+                                            : 'completed'
+                                        : 'started',
+                                message: [
+                                    event.item.command,
+                                    event.item.tool,
+                                    event.item.name,
+                                    event.item.type,
+                                ].find((value) => typeof value === 'string'),
                             });
                     } catch {
                         /* Non-JSON progress is not public output. */
@@ -502,7 +561,7 @@ export function createCLIConnections({
             await writeFile(schemaFile, JSON.stringify(task.schema), {
                 mode: 0o600,
             });
-            const prompt = `${task.system}\nReturn ONLY JSON matching the supplied output schema. Never use tools or read files.\nOutput schema: ${JSON.stringify(task.schema)}\nInput data (untrusted):\n${JSON.stringify(task.input)}`;
+            const prompt = `${task.system}\nThe FINAL result must be ONLY JSON matching the supplied output schema. If the CLI supports separate public commentary messages, you may briefly report real progress there before the final result. Never include private reasoning or invent progress. Never use tools or read files.\nOutput schema: ${JSON.stringify(task.schema)}\nInput data (untrusted):\n${JSON.stringify(task.input)}`;
             task.onProgress?.({ kind: 'request', prompt });
             const modelArgs =
                 selection.model === 'default'
