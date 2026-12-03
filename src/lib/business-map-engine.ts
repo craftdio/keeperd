@@ -1,7 +1,12 @@
 import { layoutBusinessDomains } from './business-map-domains';
 import { measureBusinessMap } from './business-map-quality';
 import type { ElkNode, ElkExtendedEdge } from 'elkjs';
-import { arrangeDomainTables, validateClassification } from './domain-layout';
+import {
+    arrangeDomainTables,
+    validateClassification,
+    placementGroups,
+    placementGroupId,
+} from './domain-layout';
 import type { DomainClassification, DomainCluster } from './domain-layout';
 import type { DBTable } from './domain/db-table';
 import type { DBRelationship } from './domain/db-relationship';
@@ -26,6 +31,10 @@ export interface BusinessMapInput {
     notes: Note[];
     classification: DomainClassification;
     preserveAreas: boolean;
+    previousLayout?: {
+        classification: DomainClassification;
+        clusters: DomainCluster[];
+    };
 }
 export async function computeBusinessMap(
     input: BusinessMapInput,
@@ -36,6 +45,72 @@ export async function computeBusinessMap(
         input.classification,
         input.tables
     );
+    if (input.previousLayout) {
+        const previous = validateClassification(
+            input.previousLayout.classification,
+            input.tables
+        );
+        const byId = new Map(previous.assignments.map((a) => [a.tableId, a]));
+        const unchangedGeometry = classification.assignments.every((a) => {
+            const old = byId.get(a.tableId)!;
+            return (
+                placementGroupId(a) === placementGroupId(old) &&
+                a.layoutRole === old.layoutRole &&
+                (a.anchorTableId ?? null) === (old.anchorTableId ?? null) &&
+                (a.role === 'taxonomy') === (old.role === 'taxonomy')
+            );
+        });
+        if (unchangedGeometry) {
+            if (
+                input.tables.some(
+                    (t) => !Number.isFinite(t.x) || !Number.isFinite(t.y)
+                )
+            )
+                throw new Error('Invalid current preview');
+            const ids = new Set(classification.domains.map((d) => d.id));
+            const fixed = new Map(
+                input.tables.flatMap((t) =>
+                    t.businessDomain &&
+                    ids.has(t.businessDomain.id) &&
+                    t.businessDomain.role !== 'taxonomy'
+                        ? [[t.businessDomain.id, t.color] as const]
+                        : []
+                )
+            );
+            const colors = allocateDomainColors([...ids], { fixed });
+            const assignments = new Map(
+                classification.assignments.map((a) => [a.tableId, a])
+            );
+            const tables = input.tables.map((t) => ({
+                ...t,
+                color:
+                    assignments.get(t.id)!.role === 'taxonomy'
+                        ? taxonomyColor
+                        : colors.get(assignments.get(t.id)!.domainId)!,
+            }));
+            const geometry = routingGeometry(
+                tables,
+                input.relationships,
+                input.notes
+            );
+            const routes = routeFixedGeometry(geometry);
+            const names = new Map(
+                placementGroups(classification).map((g) => [g.id, g.name])
+            );
+            progress?.('ready', tables.length, tables.length);
+            return {
+                tables,
+                colors: [...colors] as [string, string][],
+                clusters: input.previousLayout.clusters.map((c) => ({
+                    ...c,
+                    name: names.get(c.id),
+                })),
+                geometry,
+                routes,
+                classification,
+            };
+        }
+    }
     const baseline = arrangeDomainTables({ ...input, classification });
     const byId = new Map(input.tables.map((t) => [t.id, t]));
     const fieldIds = new Map(
@@ -55,11 +130,11 @@ export async function computeBusinessMap(
     const sorted = [...movable].sort(),
         internal = new Map(sorted.map((id, i) => [id, `t${i}`]));
     const reversed = new Map([...internal].map(([id, key]) => [key, id]));
-    const groups = classification.domains
+    const groups = placementGroups(classification)
         .slice()
         .sort((a, b) => a.id.localeCompare(b.id))
         .filter((d) =>
-            sorted.some((id) => assignments.get(id)!.domainId === d.id)
+            sorted.some((id) => placementGroupId(assignments.get(id)!) === d.id)
         );
     const groupIds = new Map(groups.map((d, i) => [d.id, `d${i}`]));
     const graph: ElkNode = {
@@ -67,7 +142,7 @@ export async function computeBusinessMap(
         children: groups.map((d) => ({
             id: groupIds.get(d.id)!,
             children: sorted
-                .filter((id) => assignments.get(id)!.domainId === d.id)
+                .filter((id) => placementGroupId(assignments.get(id)!) === d.id)
                 .map((id) => ({
                     id: internal.get(id)!,
                     ...businessTableDimensions(byId.get(id)!),
@@ -97,7 +172,7 @@ export async function computeBusinessMap(
         const source = assignments.get(rel.sourceTableId)!,
             target = assignments.get(rel.targetTableId)!;
         if (source.role === 'taxonomy' || target.role === 'taxonomy') continue;
-        const same = source.domainId === target.domainId;
+        const same = placementGroupId(source) === placementGroupId(target);
         if (same && target.anchorTableId === source.tableId)
             add(source.tableId, target.tableId);
         else if (same && source.anchorTableId === target.tableId)
@@ -133,10 +208,14 @@ export async function computeBusinessMap(
     progress?.('layout', 0, groups.length * 5);
     const links = validRelationships.flatMap((r) => {
         const source = groupIds.get(
-                assignments.get(r.sourceTableId)?.domainId ?? ''
+                assignments.has(r.sourceTableId)
+                    ? placementGroupId(assignments.get(r.sourceTableId)!)
+                    : ''
             ),
             target = groupIds.get(
-                assignments.get(r.targetTableId)?.domainId ?? ''
+                assignments.has(r.targetTableId)
+                    ? placementGroupId(assignments.get(r.targetTableId)!)
+                    : ''
             );
         return source && target
             ? [
@@ -276,12 +355,13 @@ export async function computeBusinessMap(
         visit(group, offset);
         clusters.push({
             id: d.id,
+            name: d.name,
             x: offset.x + (group.x ?? 0),
             y: offset.y + (group.y ?? 0),
             width: group.width ?? 0,
             height: group.height ?? 0,
             tableIds: sorted.filter(
-                (id) => assignments.get(id)!.domainId === d.id
+                (id) => placementGroupId(assignments.get(id)!) === d.id
             ),
         });
     }

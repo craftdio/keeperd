@@ -127,7 +127,7 @@ export const CreateDiagramDialog: React.FC<CreateDiagramDialogProps> = ({
                 });
             }
 
-            await addDiagram({ diagram });
+            await addDiagram({ diagram, generatedLayout: true });
             await updateConfig({
                 config: { defaultDiagramId: diagram.id },
             });
@@ -161,7 +161,7 @@ export const CreateDiagramDialog: React.FC<CreateDiagramDialogProps> = ({
             updatedAt: new Date(),
         };
 
-        await addDiagram({ diagram });
+        await addDiagram({ diagram, generatedLayout: true });
         await updateConfig({ config: { defaultDiagramId: diagram.id } });
         closeCreateDiagramDialog();
         navigate(`/diagrams/${diagram.id}`);

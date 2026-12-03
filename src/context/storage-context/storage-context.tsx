@@ -28,7 +28,10 @@ export interface StorageContext {
 
     // Diagram operations
     replaceDiagram?: (params: { diagram: Diagram }) => Promise<void>;
-    addDiagram: (params: { diagram: Diagram }) => Promise<void>;
+    addDiagram: (params: {
+        diagram: Diagram;
+        generatedLayout?: boolean;
+    }) => Promise<void>;
     listDiagrams: (options?: {
         includeTables?: boolean;
         includeRelationships?: boolean;
@@ -55,7 +58,11 @@ export interface StorageContext {
     deleteDiagram: (id: string) => Promise<void>;
 
     // Table operations
-    addTable: (params: { diagramId: string; table: DBTable }) => Promise<void>;
+    addTable: (params: {
+        diagramId: string;
+        table: DBTable;
+        restoring?: boolean;
+    }) => Promise<void>;
     getTable: (params: {
         diagramId: string;
         id: string;

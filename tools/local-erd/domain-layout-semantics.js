@@ -1,6 +1,8 @@
 // Shared by the provider boundary and browser. Old saved classifications may
-// omit placement hints; new hints must never create cross-domain ownership.
+// omit placement hints. Anchors are spatial hints, never database ownership.
 export const maxBusinessDomains = 100;
+export const placementGroupId = (item) =>
+    item.placementGroupId ?? item.domainId;
 export function validLayoutSemantics(assignments) {
     const byId = new Map(assignments.map((item) => [item.tableId, item]));
     for (const item of assignments) {
@@ -22,7 +24,7 @@ export function validLayoutSemantics(assignments) {
             if (
                 typeof item.anchorTableId !== 'string' ||
                 !anchor ||
-                anchor.domainId !== item.domainId ||
+                placementGroupId(anchor) !== placementGroupId(item) ||
                 item.layoutRole === 'root'
             )
                 return false;
@@ -36,4 +38,24 @@ export function validLayoutSemantics(assignments) {
         }
     }
     return true;
+}
+
+// Reusing a spatial identity must not silently rename/split a saved topic.
+export function validPlacementIdentities(groups, existing) {
+    if (!groups) return true;
+    const known = new Map();
+    for (const group of existing) {
+        if (known.has(group.id) && known.get(group.id) !== group.name)
+            return false;
+        known.set(group.id, group.name);
+    }
+    return groups.every(
+        (g) =>
+            (!known.has(g.id) || known.get(g.id) === g.name) &&
+            ![...known].some(
+                ([id, name]) =>
+                    id !== g.id &&
+                    name.trim().toLowerCase() === g.name.trim().toLowerCase()
+            )
+    );
 }

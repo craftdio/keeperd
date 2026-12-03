@@ -337,3 +337,60 @@ it('places a batch around a large diagram while preserving all 300 existing tabl
         expect(current.y).toBeLessThan(10000);
     }
 });
+
+it('places a new person record beside its spatial subject, preserves its person color and persists both identities', () => {
+    const personDomain = {
+        ...businessDomain,
+        id: 'people',
+        name: 'People',
+        color: '#6366f1',
+    };
+    const schoolTopic = { id: 'school-topic', name: 'School topic' };
+    const school = table('school', {
+        x: 20000,
+        businessDomain: { ...businessDomain, placementGroup: schoolTopic },
+    });
+    const person = table('person', {
+        businessDomain: {
+            ...personDomain,
+            placementGroup: { id: 'identity-topic', name: 'Identity topic' },
+        },
+    });
+    const record = table('person-school-record');
+    const classification: DomainClassification = {
+        model: 'test',
+        domains: [{ id: 'people', name: 'People' }],
+        placementGroups: [schoolTopic],
+        assignments: [
+            { ...item(record.id, 'people'), placementGroupId: schoolTopic.id },
+        ],
+    };
+    const annotated = annotateDomainTables([record], classification);
+    expect(
+        dbTableSchema.parse(annotated[0]).businessDomain?.placementGroup
+    ).toEqual(schoolTopic);
+    const updated = arrangeNewDomainTables({
+        tables: [person, school, record],
+        relationships: [],
+        targetTableIds: [record.id],
+        classification,
+    });
+    expect(updated[0]).toEqual(person);
+    expect(updated[1]).toEqual(school);
+    expect(Math.abs(updated[2].x - school.x)).toBeLessThan(1000);
+    expect(updated[2].color).toBe(personDomain.color);
+    expect(updated[2].businessDomain?.placementGroup).toEqual(schoolTopic);
+    const source = diagram('source', updated);
+    const saved = captureRepositoryLayout('repo', source);
+    const restored = applyRepositoryLayout(
+        diagram(
+            'restored',
+            updated.map((t) => ({ ...t, x: -999, businessDomain: undefined }))
+        ),
+        saved
+    );
+    expect(
+        restored.tables?.find((t) => t.id === record.id)?.businessDomain
+            ?.placementGroup
+    ).toEqual(schoolTopic);
+});

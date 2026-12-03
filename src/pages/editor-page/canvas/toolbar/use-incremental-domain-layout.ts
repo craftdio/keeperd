@@ -5,11 +5,22 @@ import type { Diagram } from '@/lib/domain/diagram';
 import {
     domainLayoutFingerprint,
     domainSchemaInput,
+    domainLayoutSnapshot,
     serializeDomainSchemaInput,
     validateClassification,
 } from '@/lib/domain-layout';
-import { arrangeNewDomainTables } from '@/lib/incremental-domain-layout';
-import { isDomainModel } from '@/lib/domain/domain-model';
+import { annotateDomainTables } from '@/lib/incremental-domain-layout';
+import {
+    automaticLayoutPlan,
+    isAutomaticTableDraft,
+    preserveAutomaticLayout,
+} from '@/lib/automatic-domain-layout';
+import { arrangeBusinessMap } from '@/lib/business-map-worker';
+import {
+    automaticCLISelection,
+    readAIConnections,
+    canUseSelection,
+} from '@/lib/ai-connections';
 
 type Snapshot = Required<Pick<Diagram, 'id'>> & {
     tables: NonNullable<Diagram['tables']>;
@@ -18,6 +29,7 @@ type Snapshot = Required<Pick<Diagram, 'id'>> & {
     notes: NonNullable<Diagram['notes']>;
     targetTableIds: string[];
     explicitRetry?: boolean;
+    retryPlan?: { moveTableIds: string[]; initial: boolean };
 };
 const snapshotOf = (diagram: Diagram): Snapshot => ({
     id: diagram.id,
@@ -35,16 +47,25 @@ const sameCollection = (left: unknown[], right: unknown[]) =>
 export function useIncrementalDomainLayout({
     paused,
     language,
+    enabled = true,
 }: {
     paused: boolean;
     language: string;
+    enabled?: boolean;
 }) {
     const chart = useChartDB();
     const { getConfig, getDomainLayoutScope, retryFailedWrites } = useStorage();
     const latest = useRef(chart);
     latest.current = chart;
+    const [connectionLabel, setConnectionLabel] = useState('');
     const [snapshot, setSnapshot] = useState<Snapshot>();
-    const [status, setStatus] = useState({
+    const [status, setStatus] = useState<{
+        busy: boolean;
+        error: string;
+        placed: number;
+        reviewNeeded: number;
+        deferred?: boolean;
+    }>({
         busy: false,
         error: '',
         placed: 0,
@@ -53,16 +74,63 @@ export function useIncrementalDomainLayout({
     const loadedId = useRef('');
     const attempted = useRef<Snapshot>();
     const active = useRef<AbortController>();
-    const jobTargets = useRef<{ snapshot: Snapshot; ids: string[] }>();
+    const jobTargets = useRef<{
+        snapshot: Snapshot;
+        ids: string[];
+        moveTableIds: string[];
+        initial: boolean;
+    }>();
+    const addTimer = useRef<ReturnType<typeof setTimeout>>();
+    const drafts = useRef(new Set<string>());
     const capture = useCallback((diagram: Diagram) => {
+        setConnectionLabel('');
         loadedId.current = diagram.id;
+        drafts.current = new Set(
+            (diagram.tables ?? [])
+                .filter(isAutomaticTableDraft)
+                .map((t) => t.id)
+        );
         jobTargets.current = undefined;
         setSnapshot(snapshotOf(diagram));
         setStatus({ busy: false, error: '', placed: 0, reviewNeeded: 0 });
     }, []);
     chart.events.useSubscription((event) => {
-        if (event.action === 'load_diagram') capture(event.data.diagram);
+        if (event.action === 'load_diagram') {
+            clearTimeout(addTimer.current);
+            capture(event.data.diagram);
+        } else if (
+            (event.action === 'add_tables' && !event.data.restoring) ||
+            (event.action === 'update_table' &&
+                drafts.current.has(event.data.id)) ||
+            (event.action === 'remove_tables' &&
+                event.data.tableIds.some((id) => drafts.current.has(id))) ||
+            (event.action === 'add_field' &&
+                drafts.current.has(event.data.tableId))
+        ) {
+            if (event.action === 'add_tables')
+                for (const table of event.data.tables)
+                    if (isAutomaticTableDraft(table))
+                        drafts.current.add(table.id);
+            const id = latest.current.diagramId;
+            clearTimeout(addTimer.current);
+            addTimer.current = setTimeout(
+                () => {
+                    const current = latest.current;
+                    if (current.diagramId === id)
+                        capture({
+                            ...current.currentDiagram,
+                            id,
+                            tables: current.tables,
+                            relationships: current.relationships,
+                            areas: current.areas,
+                            notes: current.notes,
+                        });
+                },
+                event.action === 'add_tables' ? 300 : 1200
+            );
+        }
     });
+    useEffect(() => () => clearTimeout(addTimer.current), []);
     useEffect(() => {
         if (chart.diagramId && loadedId.current !== chart.diagramId)
             capture({
@@ -82,7 +150,8 @@ export function useIncrementalDomainLayout({
             paused ||
             chart.readonly ||
             attempted.current === snapshot ||
-            !snapshot.targetTableIds.length
+            !snapshot.targetTableIds.length ||
+            (!enabled && !snapshot.explicitRetry)
         )
             return;
         const controller = new AbortController();
@@ -95,25 +164,82 @@ export function useIncrementalDomainLayout({
             const config = await getConfig();
             const preferences = config?.domainLayouts?.[scope.key];
             if (controller.signal.aborted) return;
-            attempted.current = snapshot;
-            // An imported diagram cannot opt itself into paid requests. Only a
-            // saved workspace preference for this managed repository can do so.
-            if (
-                !scope.managed ||
-                !preferences ||
-                (preferences?.autoArrange !== true &&
-                    !snapshot.explicitRetry) ||
-                (!scope.domains.length && !snapshot.explicitRetry) ||
-                !isDomainModel(preferences?.incrementalModel) ||
-                controller.signal.aborted
-            )
+            if (preferences?.autoArrange === false && !snapshot.explicitRetry)
                 return;
-            const pending = new Set(scope.pendingTableIds ?? []);
-            const targetTableIds = snapshot.targetTableIds.filter(
-                (id) => snapshot.explicitRetry || pending.has(id)
+            const plan = automaticLayoutPlan(
+                snapshot.tables,
+                scope,
+                snapshot.explicitRetry,
+                snapshot.explicitRetry && snapshot.retryPlan
+                    ? {
+                          targetTableIds: snapshot.targetTableIds,
+                          ...snapshot.retryPlan,
+                      }
+                    : undefined
             );
-            if (!targetTableIds.length) return;
-            jobTargets.current = { snapshot, ids: targetTableIds };
+            if (!plan) return;
+            if (plan.mode === 'deferred') {
+                setStatus({
+                    busy: false,
+                    error: '',
+                    placed: 0,
+                    reviewNeeded: 0,
+                    deferred: true,
+                });
+                return;
+            }
+            const metadataResponse = await fetch('/api/ai/domain-layout', {
+                signal: controller.signal,
+            });
+            if (!metadataResponse.ok) throw new Error('AI_LAYOUT_CONFIG_ERROR');
+            const connections = readAIConnections(
+                await metadataResponse.json()
+            );
+            if (controller.signal.aborted) return;
+            const savedModel =
+                plan.mode !== 'incremental'
+                    ? preferences?.model
+                    : preferences?.incrementalModel;
+            const savedConnection =
+                plan.mode !== 'incremental'
+                    ? preferences?.connection
+                    : preferences?.incrementalConnection;
+            const defaults = config?.aiDefaults;
+            const defaultModel =
+                plan.mode === 'incremental'
+                    ? defaults?.incrementalModel
+                    : defaults?.model;
+            const defaultConnection =
+                plan.mode === 'incremental'
+                    ? defaults?.incrementalConnection
+                    : defaults?.connection;
+            const selection = savedModel
+                ? {
+                      connection: savedConnection ?? ('openai-api' as const),
+                      model: savedModel,
+                  }
+                : defaultModel && defaultConnection?.endsWith('-cli')
+                  ? { connection: defaultConnection, model: defaultModel }
+                  : automaticCLISelection(
+                        connections,
+                        plan.mode === 'incremental'
+                    );
+            if (!selection) throw new Error('AI_LAYOUT_KEY_REQUIRED');
+            if (!canUseSelection(connections, selection))
+                throw new Error('AI_LAYOUT_MODEL_UNAVAILABLE');
+            const entry = connections.find(
+                (c) => c.id === selection.connection
+            )!;
+            setConnectionLabel(
+                `${entry.label} · ${entry.models.find((m) => m.id === selection.model)?.name ?? selection.model}`
+            );
+            const { targetTableIds } = plan;
+            jobTargets.current = {
+                snapshot,
+                ids: targetTableIds,
+                moveTableIds: plan.moveTableIds,
+                initial: plan.mode === 'initial',
+            };
             const targets = new Set(targetTableIds);
             const live = latest.current;
             if (
@@ -138,30 +264,41 @@ export function useIncrementalDomainLayout({
                     snapshot.areas,
                     '',
                     language,
-                    preferences.includeComments !== false
+                    preferences?.includeComments !== false
                 ),
-                model: preferences.incrementalModel,
-                ...(preferences.incrementalConnection
-                    ? { connection: preferences.incrementalConnection }
+                ...selection,
+                currentLayout: domainLayoutSnapshot(snapshot.tables, 'diagram'),
+                ...(plan.mode === 'incremental'
+                    ? {
+                          mode: 'incremental',
+                          targetTableIds,
+                          knownDomains: scope.domains,
+                          existingAssignments: snapshot.tables
+                              .filter(
+                                  (table) =>
+                                      !targets.has(table.id) &&
+                                      table.businessDomain &&
+                                      scope.domains.some(
+                                          (domain) =>
+                                              domain.id ===
+                                              table.businessDomain!.id
+                                      )
+                              )
+                              .map((table) => ({
+                                  tableId: table.id,
+                                  domainId: table.businessDomain!.id,
+                                  // Older layouts used the ownership domain as their
+                                  // spatial identity; expose the same fallback to AI.
+                                  placementGroup: table.businessDomain!
+                                      .placementGroup ?? {
+                                      id: table.businessDomain!.id,
+                                      name: table.businessDomain!.name,
+                                  },
+                              })),
+                      }
                     : {}),
-                mode: 'incremental',
-                targetTableIds,
-                knownDomains: scope.domains,
-                existingAssignments: snapshot.tables
-                    .filter(
-                        (table) =>
-                            !targets.has(table.id) &&
-                            table.businessDomain &&
-                            scope.domains.some(
-                                (domain) =>
-                                    domain.id === table.businessDomain!.id
-                            )
-                    )
-                    .map((table) => ({
-                        tableId: table.id,
-                        domainId: table.businessDomain!.id,
-                    })),
             });
+            attempted.current = snapshot;
             const res = await fetch('/api/ai/domain-layout', {
                 method: 'POST',
                 headers: {
@@ -195,19 +332,44 @@ export function useIncrementalDomainLayout({
                 ) !== fingerprint
             )
                 throw new Error('AI_LAYOUT_STALE');
-            const updated = arrangeNewDomainTables({
-                ...snapshot,
-                targetTableIds,
-                classification,
-                catalog: scope.domains,
-            });
+            let updated;
+            if (plan.mode === 'initial') {
+                const placed = await arrangeBusinessMap(
+                    { ...snapshot, classification, preserveAreas: true },
+                    controller.signal
+                );
+                updated = annotateDomainTables(
+                    placed.tables,
+                    placed.classification,
+                    placed.colors
+                );
+            } else {
+                updated = preserveAutomaticLayout({
+                    ...snapshot,
+                    classification,
+                    plan,
+                    catalog: scope.domains,
+                });
+            }
+            if (controller.signal.aborted) return;
+            const beforeSave = latest.current;
+            if (
+                beforeSave.diagramId !== snapshot.id ||
+                domainLayoutFingerprint(
+                    beforeSave.tables,
+                    beforeSave.relationships,
+                    beforeSave.areas,
+                    beforeSave.notes
+                ) !== fingerprint
+            )
+                throw new Error('AI_LAYOUT_STALE');
             const patches = new Map(
                 updated
                     .filter((table) => targets.has(table.id))
                     .map((table) => [table.id, table])
             );
             saving = true;
-            await current.updateTablesState(
+            await beforeSave.updateTablesState(
                 (tables) =>
                     tables.map((table) => patches.get(table.id) ?? table),
                 { updateHistory: true }
@@ -216,13 +378,15 @@ export function useIncrementalDomainLayout({
                 setStatus({
                     busy: false,
                     error: '',
-                    placed: targets.size,
+                    placed: plan.moveTableIds.length,
                     reviewNeeded: classification.assignments.filter(
                         (item) => item.confidence === 'low'
                     ).length,
                 });
         };
         void run().catch((cause) => {
+            if (cause instanceof Error && cause.message === 'AI_LAYOUT_STALE')
+                jobTargets.current = undefined;
             if (!controller.signal.aborted)
                 setStatus({
                     busy: false,
@@ -245,6 +409,7 @@ export function useIncrementalDomainLayout({
         getConfig,
         getDomainLayoutScope,
         language,
+        enabled,
     ]);
 
     const retry = useCallback(async () => {
@@ -274,6 +439,25 @@ export function useIncrementalDomainLayout({
         const current = latest.current;
         if (controller.signal.aborted || current.diagramId !== snapshot.id)
             return;
+        const layoutUnchanged =
+            domainLayoutFingerprint(
+                current.tables,
+                current.relationships,
+                current.areas,
+                current.notes
+            ) ===
+            domainLayoutFingerprint(
+                snapshot.tables,
+                snapshot.relationships,
+                snapshot.areas,
+                snapshot.notes
+            );
+        // An inference failure may be followed by manual placement. Reuse the
+        // old movement scope only while the map itself is still unchanged.
+        const originalPlan =
+            layoutUnchanged && jobTargets.current?.snapshot === snapshot
+                ? jobTargets.current
+                : undefined;
         const validated =
             jobTargets.current?.snapshot === snapshot
                 ? jobTargets.current.ids
@@ -302,7 +486,9 @@ export function useIncrementalDomainLayout({
                     setStatus({
                         busy: false,
                         error: '',
-                        placed: alreadyApplied.length,
+                        placed:
+                            originalPlan?.moveTableIds.length ??
+                            alreadyApplied.length,
                         reviewNeeded: alreadyApplied.filter(
                             (table) =>
                                 table.businessDomain?.confidence === 'low'
@@ -334,7 +520,13 @@ export function useIncrementalDomainLayout({
                     (table) => remaining.has(table.id) && !table.businessDomain
                 )
                 .map((table) => table.id),
-            explicitRetry: !!validated,
+            explicitRetry: true,
+            retryPlan: originalPlan
+                ? {
+                      moveTableIds: originalPlan.moveTableIds,
+                      initial: originalPlan.initial,
+                  }
+                : undefined,
         });
     }, [snapshot, retryFailedWrites]);
     const dismiss = useCallback(
@@ -350,5 +542,30 @@ export function useIncrementalDomainLayout({
             reviewNeeded: 0,
         });
     }, []);
-    return { ...status, retry, dismiss, cancel };
+    const refresh = useCallback(() => {
+        const current = latest.current;
+        attempted.current = undefined;
+        if (current.diagramId)
+            capture({
+                ...current.currentDiagram,
+                id: current.diagramId,
+                tables: current.tables,
+                relationships: current.relationships,
+                areas: current.areas,
+                notes: current.notes,
+            });
+    }, [capture]);
+    const suspend = useCallback(() => {
+        attempted.current = snapshot;
+        active.current?.abort();
+    }, [snapshot]);
+    return {
+        ...status,
+        connectionLabel,
+        retry,
+        dismiss,
+        cancel,
+        refresh,
+        suspend,
+    };
 }

@@ -1,7 +1,16 @@
 export interface AIExecutionEvent {
     at?: number;
     prompt?: string;
-    kind: 'stage' | 'request' | 'process' | 'provider' | 'output' | 'notice';
+    kind:
+        | 'stage'
+        | 'request'
+        | 'process'
+        | 'provider'
+        | 'output'
+        | 'notice'
+        | 'message'
+        | 'activity';
+    id?: string;
     stage?: string;
     connection?: string;
     model?: string;
@@ -28,6 +37,24 @@ export function appendExecution(
     event: AIExecutionEvent
 ) {
     const last = events.at(-1);
+    if (event.kind === 'activity' && event.id) {
+        const index = events.findIndex(
+            (item) =>
+                item.kind === 'activity' &&
+                item.id === event.id &&
+                item.connection === event.connection
+        );
+        if (index >= 0)
+            return events.map((item, i) =>
+                i === index
+                    ? {
+                          ...item,
+                          ...event,
+                          message: event.message ?? item.message,
+                      }
+                    : item
+            );
+    }
     if (event.kind === 'output' && last?.kind === 'output')
         return [
             ...events.slice(0, -1),
@@ -91,6 +118,8 @@ export async function readDomainExecution(
                 'provider',
                 'output',
                 'notice',
+                'message',
+                'activity',
             ].includes(event.kind)
         )
             onEvent(event);

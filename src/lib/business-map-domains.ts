@@ -91,7 +91,7 @@ function compactIslands(
     const packed = placeBusinessGraph(
         islands.map((g) => ({ id: g.id, width: g.width!, height: g.height! })),
         [],
-        160,
+        96,
         { aspectRatio: 1.6 }
     );
     const islandGroups = islands.map((g) => ({
@@ -119,10 +119,10 @@ function compactIslands(
     const cx = frame.x + (frame.width - cloud.width) / 2,
         cy = frame.y + (frame.height - cloud.height) / 2;
     const offsets = [
-        { x: frame.x + frame.width + 240, y: cy },
-        { x: frame.x - cloud.width - 240, y: cy },
-        { x: cx, y: frame.y + frame.height + 240 },
-        { x: cx, y: frame.y - cloud.height - 240 },
+        { x: frame.x + frame.width + 112, y: cy },
+        { x: frame.x - cloud.width - 112, y: cy },
+        { x: cx, y: frame.y + frame.height + 112 },
+        { x: cx, y: frame.y - cloud.height - 112 },
     ];
     let best: ElkNode[] | undefined,
         bestCost = Infinity;
@@ -224,7 +224,7 @@ export async function layoutBusinessDomains(
                     'elk.stress.desiredEdgeLength': String(
                         (Math.hypot(a.width!, a.height!) / 2 +
                             Math.hypot(b.width!, b.height!) / 2 +
-                            200) *
+                            112) *
                             (e.weak ? 1.35 : 1)
                     ),
                 },
@@ -238,7 +238,7 @@ export async function layoutBusinessDomains(
             'elk.stress.desiredEdgeLength': '1200',
             'elk.randomSeed': '1',
             'elk.aspectRatio': '1.6',
-            'elk.spacing.componentComponent': '200',
+            'elk.spacing.componentComponent': '112',
         },
         children: initial.map((g) => ({
             id: g.id,
@@ -268,7 +268,7 @@ export async function layoutBusinessDomains(
                 id: 'domain-spacing',
                 layoutOptions: {
                     'elk.algorithm': 'sporeOverlap',
-                    'elk.spacing.nodeNode': '160',
+                    'elk.spacing.nodeNode': '96',
                     'elk.randomSeed': '1',
                 },
                 children: groups.map((g) => ({
@@ -300,6 +300,33 @@ export async function layoutBusinessDomains(
         }
     };
     add('branches', current);
+    // Stress distances use group diagonals and can leave large empty corridors
+    // around tall groups. Also evaluate a compact contact placement against the
+    // same real FK routing/quality checks instead of accepting those gaps.
+    const contact = placeBusinessGraph(
+        current.map((g) => ({ id: g.id, width: g.width!, height: g.height! })),
+        [...aggregate.values()].map((e) => ({
+            ...e,
+            weight: e.weak ? 0.25 : 1,
+        })),
+        96,
+        { aspectRatio: 1.6 }
+    );
+    const contactGroups = current.map((g) => ({
+        ...g,
+        x: contact.get(g.id)!.x,
+        y: contact.get(g.id)!.y,
+    }));
+    const contactById = new Map(contactGroups.map((g) => [g.id, g]));
+    add(
+        'contact',
+        await separate(
+            arrange(gatewayDirections(contactGroups, links)).map((g) => {
+                const p = center(contactById.get(g.id)!);
+                return { ...g, x: p.x - g.width! / 2, y: p.y - g.height! / 2 };
+            })
+        )
+    );
     // Two bounded feedback passes: gateways follow actual neighboring domains;
     // changed domain envelopes then push their neighbors apart again.
     for (let pass = 1; pass <= 2; pass++) {

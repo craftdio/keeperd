@@ -87,6 +87,7 @@ export function selectWorkspaceValue(state, selection) {
         return {
             key: `diagram:${diagramId}`,
             managed: false,
+            preserveLayout: true,
             domains: selectBusinessDomains(diagram?.tables ?? []),
         };
     if (kind === 'diagram') return selectDiagramValue(diagram, includes);

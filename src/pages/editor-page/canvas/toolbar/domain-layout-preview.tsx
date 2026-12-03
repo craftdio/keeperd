@@ -26,6 +26,7 @@ import type { DBRelationship } from '@/lib/domain/db-relationship';
 import type { Area } from '@/lib/domain/area';
 import type { Note } from '@/lib/domain/note';
 import type { DomainCluster } from '@/lib/domain-layout';
+import { previewTableLabels } from '@/lib/preview-table-labels';
 
 interface View {
     x: number;
@@ -55,7 +56,6 @@ export const DomainLayoutPreview: React.FC<Props> = React.memo(
         notes,
         clusters,
         domains,
-        colors,
         routes,
         fill,
     }) => {
@@ -72,14 +72,15 @@ export const DomainLayoutPreview: React.FC<Props> = React.memo(
                 ...areas,
                 ...notes,
             ];
-            const x = Math.min(0, ...boxes.map((b) => b.x)) - 60,
-                y = Math.min(0, ...boxes.map((b) => b.y)) - 60;
+            if (!boxes.length)
+                return { x: -60, y: -60, width: 120, height: 120 };
+            const x = Math.min(...boxes.map((b) => b.x)) - 60,
+                y = Math.min(...boxes.map((b) => b.y)) - 60;
             return {
                 x,
                 y,
-                width: Math.max(1, ...boxes.map((b) => b.x + b.width)) - x + 60,
-                height:
-                    Math.max(1, ...boxes.map((b) => b.y + b.height)) - y + 60,
+                width: Math.max(...boxes.map((b) => b.x + b.width)) - x + 60,
+                height: Math.max(...boxes.map((b) => b.y + b.height)) - y + 60,
             };
         }, [tables, areas, notes]);
         const fitted = useMemo(() => {
@@ -253,6 +254,34 @@ export const DomainLayoutPreview: React.FC<Props> = React.memo(
         }, [tables, relationships, visibleById, routes]);
         const scale = size.width / view.width;
         const names = new Map(domains.map((d) => [d.id, d.name]));
+        const labels = useMemo(
+            () =>
+                previewTableLabels(
+                    tables.map((table) => {
+                        const dimensions = getTableDimensions(table);
+                        return {
+                            ...table,
+                            ...dimensions,
+                            labelHeight:
+                                scale >= 0.65
+                                    ? Math.min(
+                                          dimensions.height,
+                                          TABLE_FIELD_START_Y
+                                      )
+                                    : dimensions.height,
+                        };
+                    }),
+                    view,
+                    size,
+                    [
+                        ...notes,
+                        ...areas.map((a) => ({ ...a, height: 36 })),
+                        ...clusters.map((c) => ({ ...c, height: 40 })),
+                    ]
+                ),
+            [tables, view, size, notes, areas, clusters, scale]
+        );
+        const labelsById = new Map(labels.map((label) => [label.id, label]));
         return (
             <section
                 aria-label={t('ai_domain_layout.erd_preview')}
@@ -409,16 +438,18 @@ export const DomainLayoutPreview: React.FC<Props> = React.memo(
                     ))}
                     {clusters.map((cluster) => (
                         <g key={cluster.id}>
-                            <title>{names.get(cluster.id)}</title>
+                            <title>
+                                {cluster.name ?? names.get(cluster.id)}
+                            </title>
                             <rect
                                 x={cluster.x}
                                 y={cluster.y}
                                 width={cluster.width}
                                 height={cluster.height}
                                 rx={12}
-                                fill={colors.get(cluster.id)}
+                                fill="currentColor"
                                 fillOpacity={0.025}
-                                stroke={colors.get(cluster.id)}
+                                stroke="currentColor"
                                 strokeOpacity={0.2}
                                 strokeDasharray="6 6"
                             />
@@ -428,7 +459,7 @@ export const DomainLayoutPreview: React.FC<Props> = React.memo(
                                 fontSize={17}
                                 fill="currentColor"
                             >
-                                {names.get(cluster.id)}
+                                {cluster.name ?? names.get(cluster.id)}
                             </text>
                         </g>
                     ))}
@@ -452,12 +483,13 @@ export const DomainLayoutPreview: React.FC<Props> = React.memo(
                         const d = getTableDimensions(table),
                             clip = `${prefix}-${index}`;
                         const detailed =
-                            scale > 0.3 &&
+                            scale >= 0.65 &&
                             table.x + d.width >= view.x &&
                             table.x <= view.x + view.width &&
                             table.y + d.height >= view.y &&
                             table.y <= view.y + view.height;
                         const fields = visibleById.get(table.id)!;
+                        const label = labelsById.get(table.id);
                         return (
                             <g
                                 key={table.id}
@@ -504,9 +536,36 @@ export const DomainLayoutPreview: React.FC<Props> = React.memo(
                                     fontFamily="system-ui"
                                     fontSize={12}
                                 >
-                                    <text x={12} y={28} fontWeight={600}>
-                                        {table.name}
-                                    </text>
+                                    {label && (
+                                        <text
+                                            data-preview-table-label={label.id}
+                                            textAnchor="middle"
+                                            fontSize={label.fontSize / scale}
+                                            fontWeight={600}
+                                            strokeWidth={2 / scale}
+                                            paintOrder="stroke"
+                                            className="stroke-background"
+                                        >
+                                            <title>{label.fullName}</title>
+                                            {label.lines.map((line, i) => (
+                                                <tspan
+                                                    key={i}
+                                                    x={d.width / 2}
+                                                    y={
+                                                        view.y -
+                                                        table.y +
+                                                        (label.y +
+                                                            label.fontSize +
+                                                            i *
+                                                                label.lineHeight) /
+                                                            scale
+                                                    }
+                                                >
+                                                    {line}
+                                                </tspan>
+                                            ))}
+                                        </text>
+                                    )}
                                     {detailed &&
                                         fields.map((field, i) => (
                                             <g key={field.id}>

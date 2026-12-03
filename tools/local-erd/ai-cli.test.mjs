@@ -406,6 +406,53 @@ test('CLI progress emits public text and actual model while excluding stderr and
             type: 'item.completed',
             item: { type: 'agent_message', text: 'public codex' },
         },
+        {
+            type: 'item.completed',
+            item: { type: 'agent_message', text: '{"result":"final"}' },
+        },
+        {
+            type: 'item.started',
+            item: {
+                id: 'cmd-1',
+                type: 'command_execution',
+                command: 'rg domain-layout src',
+            },
+        },
+        {
+            type: 'item.completed',
+            item: {
+                id: 'cmd-1',
+                type: 'command_execution',
+                command: 'rg domain-layout src',
+                aggregated_output: 'DO_NOT_FORWARD_COMMAND_OUTPUT',
+            },
+        },
+        {
+            type: 'assistant',
+            message: {
+                content: [
+                    {
+                        type: 'tool_use',
+                        id: 'tool-1',
+                        name: 'Read',
+                        input: { file_path: 'private-file' },
+                    },
+                ],
+            },
+        },
+        {
+            type: 'user',
+            message: {
+                content: [
+                    {
+                        type: 'tool_result',
+                        tool_use_id: 'tool-1',
+                        content: 'DO_NOT_FORWARD_TOOL_OUTPUT',
+                        is_error: true,
+                    },
+                ],
+            },
+        },
     ];
     await runCLIProcess(
         process.execPath,
@@ -418,6 +465,30 @@ test('CLI progress emits public text and actual model while excluding stderr and
     assert(events.some((e) => e.model === 'actual-model'));
     assert(events.some((e) => e.text === 'public text'));
     assert(events.some((e) => e.text === 'public codex'));
+    assert(
+        events.some((e) => e.kind === 'message' && e.text === 'public codex')
+    );
+    assert(
+        events.some(
+            (e) => e.kind === 'output' && e.text === '{"result":"final"}'
+        )
+    );
+    assert(
+        events.some(
+            (e) =>
+                e.kind === 'activity' &&
+                e.message === 'rg domain-layout src' &&
+                e.event === 'started'
+        )
+    );
+    assert(
+        events.some((e) => e.kind === 'activity' && e.event === 'completed')
+    );
+    assert(
+        events.some((e) => e.kind === 'activity' && e.event === 'requested')
+    );
+    assert(events.some((e) => e.kind === 'activity' && e.event === 'error'));
+    assert(!JSON.stringify(events).includes('DO_NOT_FORWARD'));
     assert(!JSON.stringify(events).includes('PRIVATE_THINKING'));
     assert(!JSON.stringify(events).includes('PRIVATE_STDERR'));
 });

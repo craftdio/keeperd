@@ -8,6 +8,7 @@ import {
     arrangeDomainTables,
     domainColors,
     domainSchemaInput,
+    domainLayoutSnapshot,
     taxonomyColor,
     validateClassification,
 } from './domain-layout';
@@ -49,6 +50,39 @@ const overlaps = (
     a.y + a.height > b.y;
 
 describe('business domain layout', () => {
+    it('captures only visible layout metadata, including independent ownership and topic, without sending fields', () => {
+        const value = table('education', {
+            x: 345,
+            y: -120,
+            width: 420,
+            businessDomain: {
+                id: 'people',
+                name: 'People',
+                color: '#123456',
+                role: 'core',
+                confidence: 'high',
+                reason: 'Private reason',
+                placementGroup: { id: 'school', name: 'School' },
+                anchorTableId: 'deleted',
+                layoutRole: 'detail',
+            },
+        });
+        const snapshot = domainLayoutSnapshot([value], 'preview');
+        expect(snapshot.source).toBe('preview');
+        expect(snapshot.tables[0]).toMatchObject({
+            tableId: 'education',
+            x: 345,
+            y: -120,
+            width: 420,
+            color: '#000000',
+            domain: { id: 'people', name: 'People' },
+            placementGroup: { id: 'school', name: 'School' },
+            anchorTableId: null,
+        });
+        expect(snapshot.tables[0]).not.toHaveProperty('fields');
+        expect(snapshot.tables[0]).not.toHaveProperty('businessDomain');
+        expect(JSON.stringify(snapshot)).not.toContain('Private reason');
+    });
     it('keeps multi-domain placement stable when strong and shared-reference FKs arrive in a different order', () => {
         const tables = Array.from({ length: 20 }, (_, i) => table('id' + i));
         const plan = classification(tables);
@@ -401,4 +435,49 @@ describe('business domain layout', () => {
         expect(JSON.stringify(raw)).not.toContain('private default');
         expect(raw.tables[0]).not.toHaveProperty('x');
     });
+});
+
+it('rejects incomplete spatial coverage and permits cross-color anchors only inside one spatial group', () => {
+    const tables = [table('person'), table('school'), table('record')];
+    const value: DomainClassification = {
+        model: 'test',
+        domains: [
+            { id: 'people', name: 'People' },
+            { id: 'schools', name: 'Schools' },
+        ],
+        placementGroups: [
+            { id: 'identity-topic', name: 'Identity topic' },
+            { id: 'education-topic', name: 'Education topic' },
+        ],
+        assignments: tables.map((t) => ({
+            tableId: t.id,
+            domainId: t.id === 'school' ? 'schools' : 'people',
+            placementGroupId:
+                t.id === 'person' ? 'identity-topic' : 'education-topic',
+            role: 'core',
+            confidence: 'high',
+            reason: 'Row identity',
+            layoutRole: t.id === 'record' ? 'detail' : 'root',
+            anchorTableId: t.id === 'record' ? 'school' : null,
+        })),
+    };
+    expect(validateClassification(value, tables)).toEqual(value);
+    for (const corrupt of [
+        (v: DomainClassification) => {
+            v.placementGroups!.push({ id: 'unused', name: 'Unused' });
+        },
+        (v: DomainClassification) => {
+            v.assignments[2].anchorTableId = 'person';
+        },
+        (v: DomainClassification) => {
+            v.assignments[2].placementGroupId = 'unknown';
+        },
+        (v: DomainClassification) => {
+            v.assignments.pop();
+        },
+    ]) {
+        const bad = structuredClone(value);
+        corrupt(bad);
+        expect(() => validateClassification(bad, tables)).toThrow();
+    }
 });

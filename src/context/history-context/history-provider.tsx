@@ -53,7 +53,10 @@ export const HistoryProvider: React.FC<React.PropsWithChildren> = ({
                 return updateDiagramName(name, { updateHistory: false });
             },
             addTables: ({ redoData: { tables } }) => {
-                return addTables(tables, { updateHistory: false });
+                return addTables(tables, {
+                    updateHistory: false,
+                    restoring: true,
+                });
             },
             removeTables: ({ redoData: { tableIds } }) => {
                 return removeTables(tableIds, { updateHistory: false });
@@ -220,7 +223,10 @@ export const HistoryProvider: React.FC<React.PropsWithChildren> = ({
                 undoData: { tables, relationships, dependencies },
             }) => {
                 await Promise.all([
-                    addTables(tables, { updateHistory: false }),
+                    addTables(tables, {
+                        updateHistory: false,
+                        restoring: true,
+                    }),
                     addRelationships(relationships, { updateHistory: false }),
                     addDependencies(dependencies, { updateHistory: false }),
                 ]);

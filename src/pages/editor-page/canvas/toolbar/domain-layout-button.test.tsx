@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     chart: {} as ChartDBContext,
     fitView: vi.fn(),
     update: vi.fn(),
+    workerInput: vi.fn(),
     failLayoutOnce: false,
     layoutGate: undefined as Promise<void> | undefined,
 }));
@@ -54,7 +55,7 @@ const tables = (): DBTable[] =>
         isView: false,
         createdAt: 0,
     }));
-const plan = () => ({
+const plan = (): DomainLayout.DomainClassification => ({
     model: 'test',
     domains: [
         { id: 'identity', name: 'Identity' },
@@ -160,7 +161,7 @@ const catalog = () => [
     },
 ];
 
-it('selects a connection before listing its models and uses Luna Decisions for context by default', async () => {
+it('selects a connection before listing its models and forwards the user request without a context gate', async () => {
     const fetch = vi
         .fn()
         .mockResolvedValueOnce(
@@ -199,41 +200,33 @@ it('selects a connection before listing its models and uses Luna Decisions for c
     expect(body).toMatchObject({
         connection: 'gemini-api',
         model: 'gemini-flash',
-        contextCheck: { connection: 'openai-api', model: 'gpt-6-luna' },
+        guidance: 'School context',
     });
 });
 
-it('lets the user override the context-check connection without switching the full classification model', async () => {
-    const fetch = vi
-        .fn()
-        .mockResolvedValueOnce(
-            response({
-                configured: true,
-                model: 'gpt-6.1-sol',
-                connections: catalog(),
-            })
-        )
-        .mockResolvedValueOnce(response(plan()));
+it('shows the actual initial user request and clears it only when the layout window closes', async () => {
+    const fetch = api().mockResolvedValueOnce(
+        response({ configured: true, model: 'gpt-6.1-sol' })
+    );
     vi.stubGlobal('fetch', fetch);
     render(<DomainLayoutButton />);
     await open();
-    fireEvent.change(
-        screen.getByLabelText(
-            'ai_domain_layout.context_model · ai_domain_layout.connection_choice'
-        ),
-        {
-            target: { value: 'anthropic-api' },
-        }
-    );
+    const request = '가운데 수동 배치는 유지하고 외곽 테이블만 붙여줘';
     fireEvent.change(screen.getByLabelText('ai_domain_layout.guidance'), {
-        target: { value: 'School context' },
+        target: { value: request },
     });
     await generate();
-    expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({
-        connection: 'openai-api',
-        model: 'gpt-6.1-sol',
-        contextCheck: { connection: 'anthropic-api', model: 'claude-haiku' },
-    });
+    expect(JSON.parse(fetch.mock.calls[1][1].body).guidance).toBe(request);
+    expect(screen.getByRole('log')).toHaveTextContent(request);
+    expect(
+        JSON.parse(fetch.mock.calls[1][1].body).contextCheck
+    ).toBeUndefined();
+    fireEvent.click(
+        screen.getByRole('button', { name: 'ai_domain_layout.cancel' })
+    );
+    await open();
+    expect(screen.getByLabelText('ai_domain_layout.guidance')).toHaveValue('');
+    expect(screen.queryByRole('log')).not.toBeInTheDocument();
 });
 
 it('keeps generation disabled when the preferred model is missing until an available model is chosen', async () => {
@@ -697,6 +690,7 @@ vi.mock('@/lib/business-map-worker', async () => {
         arrangeBusinessMap: async (
             input: Parameters<typeof arrangeDomainTables>[0]
         ) => {
+            mocks.workerInput(input);
             if (mocks.layoutGate) await mocks.layoutGate;
             if (mocks.failLayoutOnce) {
                 mocks.failLayoutOnce = false;
@@ -725,7 +719,33 @@ it('continues the window work session with a complete prior result and ordered a
     vi.stubGlobal('fetch', fetch);
     render(<DomainLayoutButton />);
     await open();
+    const scroll = vi.fn();
+    screen.getByRole('region', {
+        name: 'ai_domain_layout.studio.settings',
+    }).scrollTo = scroll;
     await generate();
+    expect(scroll).toHaveBeenCalledWith({ top: 0 });
+    const initial = JSON.parse(fetch.mock.calls[1][1].body);
+    expect(initial.currentLayout.source).toBe('diagram');
+    expect(
+        initial.currentLayout.tables.map((t: { x: number; y: number }) => [
+            t.x,
+            t.y,
+        ])
+    ).toEqual([
+        [0, 0],
+        [0, 0],
+        [0, 0],
+    ]);
+    const visiblePositions = [
+        ...screen
+            .getByTestId('domain-layout-map')
+            .querySelectorAll('[data-preview-table]'),
+    ].map((n) => ({
+        tableId: n.getAttribute('data-preview-table'),
+        x: Number(n.getAttribute('data-x')),
+        y: Number(n.getAttribute('data-y')),
+    }));
     const send = async (text: string) => {
         fireEvent.change(
             screen.getByRole('textbox', {
@@ -746,14 +766,72 @@ it('continues the window work session with a complete prior result and ordered a
     };
     await send('Separate education ownership');
     const first = JSON.parse(fetch.mock.calls[2][1].body);
+    expect(first.currentLayout.source).toBe('preview');
+    expect(
+        first.currentLayout.tables.map(
+            ({ tableId, x, y }: { tableId: string; x: number; y: number }) => ({
+                tableId,
+                x,
+                y,
+            })
+        )
+    ).toEqual(visiblePositions);
+    expect(
+        first.currentLayout.tables.some(
+            (t: { x: number; y: number }) => t.x !== 0 || t.y !== 0
+        )
+    ).toBe(true);
     expect(first.refinement.previousResult.assignments).toHaveLength(3);
     expect(first.refinement.instructions).toEqual([
         'Separate education ownership',
     ]);
+    expect(
+        screen.queryByRole('button', { name: 'ai_domain_layout.regenerate' })
+    ).not.toBeInTheDocument();
+    const continuationInput = mocks.workerInput.mock.calls.at(-1)![0];
+    expect(
+        continuationInput.tables.map(({ id, x, y }: DBTable) => ({
+            tableId: id,
+            x,
+            y,
+        }))
+    ).toEqual(visiblePositions);
+    expect(
+        continuationInput.previousLayout.classification.assignments
+    ).toHaveLength(3);
+    fireEvent.change(
+        screen.getByRole('combobox', {
+            name: 'ai_domain_layout.domain_for:public.user_highschool_educations',
+        }),
+        { target: { value: 'identity' } }
+    );
+    await waitFor(() =>
+        expect(
+            screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+        ).toBeEnabled()
+    );
     await send('Keep the account lifecycle separate');
     const second = JSON.parse(fetch.mock.calls[3][1].body);
     expect(second.refinement.sessionId).toBe(first.refinement.sessionId);
-    expect(second.refinement.instructions).toHaveLength(2);
+    expect(second.refinement.instructions).toEqual([
+        'Separate education ownership',
+        'Keep the account lifecycle separate',
+    ]);
+    expect(screen.getByRole('log')).toHaveTextContent(
+        'Separate education ownership'
+    );
+    expect(
+        second.refinement.previousResult.assignments.find(
+            (a: { tableId: string }) =>
+                a.tableId === 'user_highschool_educations'
+        ).domainId
+    ).toBe('identity');
+    expect(
+        second.currentLayout.tables.find(
+            (t: { tableId: string }) =>
+                t.tableId === 'user_highschool_educations'
+        ).domain.id
+    ).toBe('identity');
     expect(mocks.update).not.toHaveBeenCalled();
 });
 
@@ -808,6 +886,110 @@ it('restores the previous candidate after refinement placement failure and does 
     expect(mocks.update).not.toHaveBeenCalled();
 });
 
+it('restores original Area membership when preservation is re-enabled after an adjustment', async () => {
+    mocks.chart.tables[0] = {
+        ...mocks.chart.tables[0],
+        x: 9000,
+        y: 8000,
+        parentAreaId: 'kept-area',
+    };
+    mocks.chart.areas = [
+        {
+            id: 'kept-area',
+            name: 'Keep',
+            color: '#000000',
+            x: 8900,
+            y: 7900,
+            width: 1000,
+            height: 1000,
+        },
+    ];
+    vi.stubGlobal('fetch', api().mockResolvedValueOnce(response(plan())));
+    render(<DomainLayoutButton />);
+    await open();
+    fireEvent.click(screen.getByText('ai_domain_layout.layout_options'));
+    const preserve = screen.getByRole('checkbox', {
+        name: 'ai_domain_layout.preserve_areas',
+    });
+    fireEvent.click(preserve);
+    await generate();
+    fireEvent.change(
+        screen.getByRole('textbox', { name: 'ai_domain_layout.studio.adjust' }),
+        {
+            target: { value: 'Keep these responsibilities separate' },
+        }
+    );
+    fireEvent.click(
+        screen.getByRole('button', { name: 'ai_domain_layout.studio.continue' })
+    );
+    await waitFor(() =>
+        expect(
+            screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+        ).toBeEnabled()
+    );
+    expect(
+        mocks.workerInput.mock.calls.at(-1)![0].tables[0].parentAreaId
+    ).toBeNull();
+    fireEvent.click(preserve);
+    await waitFor(() =>
+        expect(
+            screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+        ).toBeEnabled()
+    );
+    const input = mocks.workerInput.mock.calls.at(-1)![0];
+    expect(input.tables[0]).toMatchObject({
+        x: 9000,
+        y: 8000,
+        parentAreaId: 'kept-area',
+    });
+    expect(input.previousLayout).toBeUndefined();
+    fireEvent.click(
+        screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+    );
+    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+    const saved = mocks.update.mock.calls[0][0](mocks.chart.tables);
+    expect(saved[0]).toMatchObject({
+        x: 9000,
+        y: 8000,
+        parentAreaId: 'kept-area',
+    });
+});
+
+it('retains the current preview and adjustment when the token budget rejects a continuation', async () => {
+    const fetch = api().mockResolvedValueOnce(
+        response({ code: 'AI_LAYOUT_CONTEXT_TOO_LARGE' }, false)
+    );
+    vi.stubGlobal('fetch', fetch);
+    render(<DomainLayoutButton />);
+    await open();
+    await generate();
+    const positions = () =>
+        [
+            ...screen
+                .getByTestId('domain-layout-map')
+                .querySelectorAll('[data-preview-table]'),
+        ].map((n) => [n.getAttribute('data-x'), n.getAttribute('data-y')]);
+    const before = positions();
+    fireEvent.change(
+        screen.getByRole('textbox', { name: 'ai_domain_layout.studio.adjust' }),
+        { target: { value: 'Keep unrelated groups intact' } }
+    );
+    fireEvent.click(
+        screen.getByRole('button', { name: 'ai_domain_layout.studio.continue' })
+    );
+    await screen.findByText(
+        'ai_domain_layout.errors.AI_LAYOUT_CONTEXT_TOO_LARGE'
+    );
+    expect(positions()).toEqual(before);
+    expect(
+        screen.getByRole('textbox', { name: 'ai_domain_layout.studio.adjust' })
+    ).toHaveValue('Keep unrelated groups intact');
+    expect(
+        screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+    ).toBeEnabled();
+    expect(mocks.update).not.toHaveBeenCalled();
+});
+
 it('marks local placement cancelled when the diagram changes before the worker returns', async () => {
     let release!: () => void;
     mocks.layoutGate = new Promise<void>((resolve) => {
@@ -836,3 +1018,170 @@ it('marks local placement cancelled when the diagram changes before the worker r
     });
     expect(mocks.update).not.toHaveBeenCalled();
 });
+
+it('can restart a stale preview explicitly from the current ERD', async () => {
+    const fetch = api().mockResolvedValueOnce(response(plan()));
+    vi.stubGlobal('fetch', fetch);
+    const view = render(<DomainLayoutButton />);
+    await open();
+    await generate();
+    mocks.chart = {
+        ...mocks.chart,
+        tables: mocks.chart.tables.map((t) => ({ ...t, x: t.x + 123 })),
+    };
+    view.rerender(<DomainLayoutButton />);
+    const restart = screen.getByRole('button', {
+        name: 'ai_domain_layout.restart',
+    });
+    expect(restart).toBeEnabled();
+    fireEvent.click(restart);
+    await waitFor(() =>
+        expect(
+            screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+        ).toBeEnabled()
+    );
+    const body = JSON.parse(fetch.mock.calls[2][1].body);
+    expect(body.currentLayout.source).toBe('diagram');
+    expect(body.currentLayout.tables[0].x).toBe(123);
+    expect(body.refinement).toBeUndefined();
+    expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it('retries initial placement locally without another paid classification', async () => {
+    const fetch = api();
+    vi.stubGlobal('fetch', fetch);
+    mocks.failLayoutOnce = true;
+    render(<DomainLayoutButton />);
+    await open();
+    fireEvent.click(
+        screen.getByRole('button', { name: 'ai_domain_layout.generate' })
+    );
+    await screen.findByText(
+        'ai_domain_layout.errors.AI_LAYOUT_PLACEMENT_FAILED'
+    );
+    const retry = screen.getByRole('button', {
+        name: 'ai_domain_layout.retry_placement',
+    });
+    expect(retry).toBeEnabled();
+    const draft = screen.getByRole('textbox', {
+        name: 'ai_domain_layout.studio.adjust',
+    });
+    fireEvent.change(draft, {
+        target: { value: 'Keep this unsent adjustment' },
+    });
+    fireEvent.click(retry);
+    await waitFor(() =>
+        expect(
+            screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+        ).toBeEnabled()
+    );
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(mocks.workerInput).toHaveBeenCalledTimes(2);
+    expect(draft).toHaveValue('Keep this unsent adjustment');
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('keeps explicit spatial anchors and coordinates when only color ownership is corrected', async () => {
+    const original = plan();
+    const value: DomainLayout.DomainClassification = {
+        ...original,
+        placementGroups: [{ id: 'education-topic', name: 'Education topic' }],
+        assignments: original.assignments.map((a, i) => ({
+            ...a,
+            placementGroupId: 'education-topic',
+            layoutRole: i === 0 ? 'root' : i === 1 ? 'detail' : 'reference',
+            anchorTableId:
+                i === 0
+                    ? null
+                    : i === 1
+                      ? 'users'
+                      : 'user_highschool_educations',
+        })),
+    };
+    vi.stubGlobal('fetch', api(response(value)));
+    render(<DomainLayoutButton />);
+    await open();
+    await generate();
+    const positions = () =>
+        [
+            ...screen
+                .getByTestId('domain-layout-map')
+                .querySelectorAll('[data-preview-table]'),
+        ].map((n) => [
+            n.getAttribute('data-preview-table'),
+            n.getAttribute('data-x'),
+            n.getAttribute('data-y'),
+        ]);
+    const before = positions();
+    fireEvent.change(
+        screen.getByRole('combobox', {
+            name: 'ai_domain_layout.domain_for:public.user_highschool_educations',
+        }),
+        { target: { value: 'identity' } }
+    );
+    await waitFor(() =>
+        expect(
+            screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+        ).toBeEnabled()
+    );
+    expect(positions()).toEqual(before);
+    fireEvent.click(
+        screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+    );
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    const updated = mocks.update.mock.calls[0][0](
+        mocks.chart.tables
+    ) as DBTable[];
+    expect(updated[1].businessDomain?.anchorTableId).toBe('users');
+    expect(updated[2].businessDomain?.anchorTableId).toBe(
+        'user_highschool_educations'
+    );
+    expect(updated[1].businessDomain?.placementGroup?.id).toBe(
+        'education-topic'
+    );
+    expect(updated[0].color).toBe(updated[1].color);
+});
+
+it('keeps the conversation available after more than eight successful adjustments', async () => {
+    const fetch = vi.fn(async (_url: unknown, options?: RequestInit) =>
+        response(
+            options?.method === 'POST'
+                ? plan()
+                : { configured: true, model: 'gpt-6.1-sol' }
+        )
+    );
+    vi.stubGlobal('fetch', fetch);
+    render(<DomainLayoutButton />);
+    await open();
+    await generate();
+    for (let i = 1; i <= 9; i++) {
+        fireEvent.change(
+            screen.getByRole('textbox', {
+                name: 'ai_domain_layout.studio.adjust',
+            }),
+            { target: { value: `Adjustment ${i}` } }
+        );
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'ai_domain_layout.studio.continue',
+            })
+        );
+        await waitFor(() =>
+            expect(
+                screen.getByRole('button', { name: 'ai_domain_layout.apply' })
+            ).toBeEnabled()
+        );
+    }
+    expect(screen.getByRole('log')).toHaveTextContent('Adjustment 1');
+    expect(screen.getByRole('log')).toHaveTextContent('Adjustment 9');
+    expect(
+        fetch.mock.calls.filter(([, options]) => options?.method === 'POST')
+    ).toHaveLength(10);
+    const last = fetch.mock.calls
+        .filter(([, options]) => options?.method === 'POST')
+        .at(-1)!;
+    expect(
+        JSON.parse(last[1]!.body as string).refinement.instructions
+    ).toHaveLength(9);
+}, 15000);

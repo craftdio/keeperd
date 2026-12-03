@@ -166,6 +166,7 @@ test('serves the management page without GitHub auth and protects deletion APIs'
         'node-runtime.mjs',
         'workspace-store.mjs',
         'domain-layout.mjs',
+        'domain-layout-budget.mjs',
         'ai-api.mjs',
         'ai-execution.mjs',
         'ai-cli.mjs',

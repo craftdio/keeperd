@@ -4,6 +4,13 @@ it('delivers live public events before a validated result and handles fragmented
     const frames = [
         { kind: 'stage', stage: 'classification' },
         { kind: 'output', text: '학교' },
+        { kind: 'message', text: '학교와 사용자 기록의 소속을 확인합니다.' },
+        {
+            kind: 'activity',
+            id: 'tool-1',
+            event: 'started',
+            message: 'Read schema',
+        },
         { kind: 'result', result: { assignments: ['all'] } },
     ];
     const bytes = new TextEncoder().encode(
@@ -23,7 +30,30 @@ it('delivers live public events before a validated result and handles fragmented
     expect(await readDomainExecution(response, (e) => events.push(e))).toEqual({
         assignments: ['all'],
     });
-    expect(events).toEqual(frames.slice(0, 2));
+    expect(events).toEqual(frames.slice(0, -1));
+});
+it('updates one actual tool activity while retaining its label and separate public messages', () => {
+    const events = appendExecution(
+        [
+            {
+                kind: 'activity',
+                id: 'tool-1',
+                event: 'started',
+                message: 'Read schema',
+            },
+            { kind: 'message', text: 'Checking business boundaries' },
+        ],
+        { kind: 'activity', id: 'tool-1', event: 'completed' }
+    );
+    expect(events).toEqual([
+        {
+            kind: 'activity',
+            id: 'tool-1',
+            event: 'completed',
+            message: 'Read schema',
+        },
+        { kind: 'message', text: 'Checking business boundaries' },
+    ]);
 });
 it('never treats a dropped or failed stream as a usable result', async () => {
     const response = (data: string) =>

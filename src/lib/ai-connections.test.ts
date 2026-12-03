@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     canUseSelection,
-    contextSelection,
+    automaticCLISelection,
     initialSelection,
     readAIConnections,
     selectionFromValue,
@@ -19,47 +19,41 @@ const connected = (id: AIConnection['id'], ids: string[]): AIConnection => ({
     models: ids.map((model) => ({ id: model, name: model })),
 });
 describe('AI connection selection', () => {
-    it('uses real 6 Luna for context and labels the Decisions API only for context checks', () => {
+    it('uses an available CLI by default without selecting discovered API keys', () => {
         const connections = [
-            connected('openai-api', ['gpt-6-luna', 'gpt-6.1-sol']),
-            connected('codex-cli', ['gpt-6-luna']),
+            connected('openai-api', ['gpt-6.1-sol', 'gpt-6-luna']),
+            connected('codex-cli', ['gpt-6.1-sol', 'gpt-6-luna']),
         ];
-        const chosen = contextSelection(connections, {
+        expect(automaticCLISelection(connections)).toEqual({
             connection: 'codex-cli',
             model: 'gpt-6-luna',
         });
-        expect(chosen).toEqual({
-            connection: 'openai-api',
-            model: 'gpt-6-luna',
+        expect(automaticCLISelection(connections, false)).toEqual({
+            connection: 'codex-cli',
+            model: 'gpt-6.1-sol',
         });
-        expect(selectionLabel(connections, chosen, true)).toContain(
-            'Decisions API'
-        );
-        expect(selectionLabel(connections, chosen)).not.toContain(
-            'Decisions API'
-        );
+        expect(automaticCLISelection([connections[0]])).toBeUndefined();
         expect(initialSelection(connections)?.model).toBe('gpt-6.1-sol');
     });
-    it('uses Codex Luna without an API connection, then the selected company’s lightweight model', () => {
-        const primary = {
-            connection: 'gemini-api' as const,
-            model: 'gemini-pro',
+    it('skips unavailable CLIs and supports company defaults when Luna is absent', () => {
+        const unavailable = {
+            ...connected('codex-cli', ['gpt-6-luna']),
+            status: 'auth_required' as const,
         };
+        const claude = connected('claude-cli', ['sonnet', 'haiku']);
+        expect(automaticCLISelection([unavailable, claude])).toEqual({
+            connection: 'claude-cli',
+            model: 'haiku',
+        });
         expect(
-            contextSelection([connected('codex-cli', ['gpt-6-luna'])], primary)
-        ).toEqual({ connection: 'codex-cli', model: 'gpt-6-luna' });
+            automaticCLISelection([connected('agy-cli', ['default'])])
+        ).toEqual({ connection: 'agy-cli', model: 'default' });
         expect(
-            contextSelection(
-                [connected('gemini-api', ['gemini-pro', 'gemini-flash'])],
-                primary
-            )
-        ).toEqual({ connection: 'gemini-api', model: 'gemini-flash' });
-        expect(
-            contextSelection(
-                [connected('anthropic-api', ['claude-sonnet', 'claude-haiku'])],
-                { connection: 'anthropic-api', model: 'claude-sonnet' }
-            ).model
-        ).toBe('claude-haiku');
+            selectionLabel([claude], {
+                connection: 'claude-cli',
+                model: 'haiku',
+            })
+        ).toBe('claude-cli · haiku');
     });
     it('does not treat missing or disconnected saved models as available and preserves provider identity', () => {
         const selection = {

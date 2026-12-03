@@ -23,12 +23,13 @@ import {
 import { ToolbarButton } from './toolbar-button';
 import {
     domainLayoutFingerprint,
+    domainLayoutSnapshot,
     domainSchemaInput,
     serializeDomainSchemaInput,
     taxonomyColor,
     validateClassification,
 } from '@/lib/domain-layout';
-import type { DomainClassification } from '@/lib/domain-layout';
+import type { DomainClassification, DomainCluster } from '@/lib/domain-layout';
 import {
     defaultDomainModel,
     defaultIncrementalModel,
@@ -38,16 +39,11 @@ import type { DomainModel } from '@/lib/domain/domain-model';
 import {
     readAIConnections,
     canUseSelection,
-    contextSelection,
     initialSelection,
+    automaticCLISelection,
     lightSelection,
-    selectionLabel,
 } from '@/lib/ai-connections';
-import type {
-    AIConnection,
-    AIConnectionId,
-    AISelection,
-} from '@/lib/ai-connections';
+import type { AIConnection, AIConnectionId } from '@/lib/ai-connections';
 import { AIModelSelect, AIConnectionsPanel } from './ai-connection-settings';
 import { annotateDomainTables } from '@/lib/incremental-domain-layout';
 import { businessDomainCatalog } from '@/lib/domain/business-domain';
@@ -69,6 +65,7 @@ export const DomainLayoutButton: React.FC = () => {
     const { getConfig, getDomainLayoutScope, updateConfig, retryFailedWrites } =
         useStorage();
     const [open, setOpen] = useState(false);
+    const settingsPanel = useRef<HTMLDivElement>(null);
     const [config, setConfig] = useState<{
         configured: boolean;
         model: string;
@@ -78,7 +75,6 @@ export const DomainLayoutButton: React.FC = () => {
     const [connection, setConnection] = useState<AIConnectionId>('openai-api');
     const [incrementalConnection, setIncrementalConnection] =
         useState<AIConnectionId>('openai-api');
-    const [contextCheck, setContextCheck] = useState<AISelection>();
     const hasSavedSelection = useRef(false);
     const initializedSelection = useRef(false);
     const [guidance, setGuidance] = useState('');
@@ -104,6 +100,7 @@ export const DomainLayoutButton: React.FC = () => {
         runId: string;
         rollback?: typeof preview;
         instruction: string;
+        keepInstruction?: boolean;
     }>();
     useEffect(() => {
         if (!open || previousDiagram.current !== diagramId) {
@@ -114,17 +111,24 @@ export const DomainLayoutButton: React.FC = () => {
             pendingPlacement.current = undefined;
             setRuns([]);
             setInstruction('');
+            setGuidance('');
         }
         previousDiagram.current = diagramId;
     }, [open, diagramId]);
     const [busy, setBusy] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
-    const failedSave = useRef<'layout' | 'preferences'>();
+    const failedSave = useRef<'layout' | 'preferences' | 'automatic'>();
     const [preview, setPreview] = useState<{
         result: DomainClassification;
         fingerprint: string;
         diagramId: string;
+        base?: {
+            tables: typeof tables;
+            classification: DomainClassification;
+            clusters: DomainCluster[];
+            preserveAreas: boolean;
+        };
     }>();
     const request = useRef<AbortController>();
     const fingerprint = useMemo(
@@ -152,13 +156,25 @@ export const DomainLayoutButton: React.FC = () => {
                 used.has(domain.id)
             ),
         };
+        const base =
+            preview.base?.preserveAreas === preserveAreas
+                ? preview.base
+                : undefined;
         return {
             classification,
-            tables,
+            // A changed preservation setting must re-read the saved Area
+            // membership, which an unpinned preview has already cleared.
+            tables: base?.tables ?? tables,
             relationships,
             areas,
             notes,
             preserveAreas,
+            previousLayout: base
+                ? {
+                      classification: base.classification,
+                      clusters: base.clusters,
+                  }
+                : undefined,
         };
     }, [
         open,
@@ -187,7 +203,8 @@ export const DomainLayoutButton: React.FC = () => {
                 setError(placementError);
             } else {
                 adjustments.current = pending.instructions;
-                setInstruction('');
+                if (!pending.keepInstruction) setInstruction('');
+                settingsPanel.current?.scrollTo?.({ top: 0 });
             }
             setRuns((current) =>
                 current.map((run) =>
@@ -233,6 +250,7 @@ export const DomainLayoutButton: React.FC = () => {
     );
     const automatic = useIncrementalDomainLayout({
         paused: open || busy || saving,
+        enabled: autoArrange,
         language: i18n.resolvedLanguage ?? i18n.language ?? 'en',
     });
     useEffect(
@@ -242,7 +260,6 @@ export const DomainLayoutButton: React.FC = () => {
             connection,
             incrementalModel,
             incrementalConnection,
-            contextCheck,
             autoArrange,
             includeComments,
         ]
@@ -255,7 +272,6 @@ export const DomainLayoutButton: React.FC = () => {
         initializedSelection.current = false;
         setConnection('openai-api');
         setIncrementalConnection('openai-api');
-        setContextCheck(undefined);
         setModel(defaultDomainModel);
         setIncrementalModel(defaultIncrementalModel);
         setAutoArrange(true);
@@ -265,19 +281,21 @@ export const DomainLayoutButton: React.FC = () => {
             .then(async (scope) => {
                 const saved = await getConfig();
                 const repositoryPreferences = saved?.domainLayouts?.[scope.key];
-                const preferences = repositoryPreferences ?? saved?.aiDefaults;
+                const preferences =
+                    repositoryPreferences || saved?.aiDefaults
+                        ? { ...saved?.aiDefaults, ...repositoryPreferences }
+                        : undefined;
                 if (!alive || !preferences) return;
-                hasSavedSelection.current = true;
+                hasSavedSelection.current = isDomainModel(preferences.model);
                 setConnection(preferences.connection ?? 'openai-api');
                 setIncrementalConnection(
                     preferences.incrementalConnection ?? 'openai-api'
                 );
-                setContextCheck(preferences.contextCheck);
                 if (isDomainModel(preferences.model))
                     setModel(preferences.model);
                 if (isDomainModel(preferences.incrementalModel))
                     setIncrementalModel(preferences.incrementalModel);
-                setAutoArrange(repositoryPreferences?.autoArrange === true);
+                setAutoArrange(repositoryPreferences?.autoArrange !== false);
                 setIncludeComments(
                     repositoryPreferences?.includeComments !== false
                 );
@@ -331,7 +349,9 @@ export const DomainLayoutButton: React.FC = () => {
             return;
         initializedSelection.current = true;
         if (hasSavedSelection.current) return;
-        const suggested = initialSelection(config.connections);
+        const suggested =
+            automaticCLISelection(config.connections, false) ??
+            initialSelection(config.connections);
         if (!suggested) return;
         setConnection(suggested.connection);
         setModel(suggested.model);
@@ -342,12 +362,8 @@ export const DomainLayoutButton: React.FC = () => {
         setIncrementalModel(incremental.model);
     }, [config, preferencesReady]);
     const connections = config?.connections ?? [];
-    const primarySelection: AISelection = { connection, model };
-    const resolvedContext =
-        contextCheck ?? contextSelection(connections, primarySelection);
-    const selectedAvailable =
-        canUseSelection(connections, primarySelection) &&
-        (!guidance.trim() || canUseSelection(connections, resolvedContext));
+    const primarySelection = { connection, model };
+    const selectedAvailable = canUseSelection(connections, primarySelection);
     const saveKey = async (selected: AIConnectionId, key: string) => {
         const response = await fetch('/api/ai/domain-layout', {
             method: 'POST',
@@ -387,14 +403,26 @@ export const DomainLayoutButton: React.FC = () => {
             return;
         if (
             refine &&
-            (!preview ||
-                !preparedLayout ||
-                stale ||
-                !instruction.trim() ||
-                adjustments.current.length >= 8)
+            (!preview || !preparedLayout || stale || !instruction.trim())
         )
             return;
+        // A cancelled manual preview must not be immediately replaced by a
+        // background auto-apply of this same snapshot when the window closes.
+        automatic.suspend();
         const previous = refine ? layoutInput?.classification : undefined;
+        const base =
+            refine && preparedLayout
+                ? {
+                      tables: annotateDomainTables(
+                          preparedLayout.tables,
+                          preparedLayout.classification,
+                          preparedLayout.colors
+                      ),
+                      classification: preparedLayout.classification,
+                      clusters: preparedLayout.clusters,
+                      preserveAreas,
+                  }
+                : undefined;
         const instructions = refine
             ? [...adjustments.current, instruction.trim()]
             : [];
@@ -403,22 +431,36 @@ export const DomainLayoutButton: React.FC = () => {
         const sentInstruction = refine ? instruction.trim() : '';
         const number = ++runNumber.current;
         const runId = crypto.randomUUID();
-        setRuns((current) =>
-            [
-                ...current,
-                {
-                    id: runId,
-                    number,
-                    startedAt: Date.now(),
-                    instruction: refine ? instruction.trim() : undefined,
-                    events: [],
-                },
-            ].slice(-16)
-        );
+        setRuns((current) => [
+            ...current.map((run, index) =>
+                index < current.length - 3
+                    ? {
+                          ...run,
+                          events: run.events.filter(
+                              (event) =>
+                                  event.kind !== 'request' &&
+                                  event.kind !== 'output'
+                          ),
+                      }
+                    : run
+            ),
+            {
+                id: runId,
+                number,
+                startedAt: Date.now(),
+                instruction:
+                    (refine ? instruction : guidance).trim() || undefined,
+                events: [],
+            },
+        ]);
         const controller = new AbortController();
         request.current = controller;
         const start = { fingerprint, diagramId };
         setBusy(true);
+        requestAnimationFrame(() => {
+            if (request.current === controller)
+                settingsPanel.current?.scrollTo?.({ top: 0 });
+        });
         setError('');
         if (!refine) setPreview(undefined);
         let queued: AIExecutionEvent[] = [];
@@ -463,7 +505,10 @@ export const DomainLayoutButton: React.FC = () => {
                     ),
                     model,
                     connection,
-                    contextCheck: resolvedContext,
+                    currentLayout: domainLayoutSnapshot(
+                        base?.tables ?? tables,
+                        refine ? 'preview' : 'diagram'
+                    ),
                     ...(previous
                         ? {
                               refinement: {
@@ -510,7 +555,7 @@ export const DomainLayoutButton: React.FC = () => {
                 rollback,
                 instruction: sentInstruction,
             };
-            setPreview({ result, ...start });
+            setPreview({ result, ...start, base });
         } catch (cause) {
             setRuns((current) =>
                 current.map((run) =>
@@ -574,41 +619,45 @@ export const DomainLayoutButton: React.FC = () => {
         tableId: string,
         change: Partial<DomainClassification['assignments'][number]>
     ) => {
-        setPreview((current) =>
-            current
-                ? {
-                      ...current,
-                      result: {
-                          ...current.result,
-                          assignments: current.result.assignments.map(
-                              (item) => {
-                                  if (item.tableId === tableId) {
-                                      const updated = { ...item, ...change };
-                                      if (change.domainId !== undefined)
-                                          updated.anchorTableId = null;
-                                      if (
-                                          change.role === 'taxonomy' ||
-                                          (change.role !== undefined &&
-                                              item.role === 'taxonomy')
-                                      ) {
-                                          updated.anchorTableId = null;
-                                          updated.layoutRole =
-                                              change.role === 'taxonomy'
-                                                  ? 'reference'
-                                                  : undefined;
-                                      }
-                                      return updated;
-                                  }
-                                  return change.domainId !== undefined &&
-                                      item.anchorTableId === tableId
-                                      ? { ...item, anchorTableId: null }
-                                      : item;
-                              }
-                          ),
-                      },
-                  }
-                : current
-        );
+        setPreview((current) => {
+            if (!current) return current;
+            const target = current.result.assignments.find(
+                (item) => item.tableId === tableId
+            );
+            // Explicit spatial groups are independent of an ownership/color edit.
+            // Legacy results still use domainId for both, so moving them requires
+            // detaching anchors that would otherwise cross their spatial group.
+            const movesPlacement =
+                change.domainId !== undefined &&
+                target?.placementGroupId === undefined;
+            return {
+                ...current,
+                result: {
+                    ...current.result,
+                    assignments: current.result.assignments.map((item) => {
+                        if (item.tableId === tableId) {
+                            const updated = { ...item, ...change };
+                            if (movesPlacement) updated.anchorTableId = null;
+                            if (
+                                change.role === 'taxonomy' ||
+                                (change.role !== undefined &&
+                                    item.role === 'taxonomy')
+                            ) {
+                                updated.anchorTableId = null;
+                                updated.layoutRole =
+                                    change.role === 'taxonomy'
+                                        ? 'reference'
+                                        : undefined;
+                            }
+                            return updated;
+                        }
+                        return movesPlacement && item.anchorTableId === tableId
+                            ? { ...item, anchorTableId: null }
+                            : item;
+                    }),
+                },
+            };
+        });
     };
     const persistPreferences = async () => {
         const scope = await getDomainLayoutScope(diagramId);
@@ -619,7 +668,6 @@ export const DomainLayoutButton: React.FC = () => {
                 connection,
                 incrementalModel,
                 incrementalConnection,
-                contextCheck,
             },
             domainLayouts: {
                 ...saved?.domainLayouts,
@@ -628,7 +676,6 @@ export const DomainLayoutButton: React.FC = () => {
                     incrementalModel,
                     connection,
                     incrementalConnection,
-                    contextCheck,
                     autoArrange,
                     includeComments,
                 },
@@ -644,6 +691,32 @@ export const DomainLayoutButton: React.FC = () => {
             setPreferencesSaved(true);
         } catch {
             setError('AI_LAYOUT_SAVE_FAILED');
+        } finally {
+            setSaving(false);
+        }
+    };
+    const saveAutomaticPreference = async (enabled: boolean) => {
+        failedSave.current = 'automatic';
+        setAutoArrange(enabled);
+        setSaving(true);
+        setError('');
+        try {
+            const scope = await getDomainLayoutScope(diagramId);
+            const saved = await getConfig();
+            await updateConfig({
+                domainLayouts: {
+                    ...saved?.domainLayouts,
+                    [scope.key]: {
+                        ...saved?.domainLayouts?.[scope.key],
+                        autoArrange: enabled,
+                    },
+                },
+            });
+            if (enabled) automatic.refresh();
+            return true;
+        } catch {
+            setError('AI_LAYOUT_SAVE_FAILED');
+            return false;
         } finally {
             setSaving(false);
         }
@@ -699,7 +772,9 @@ export const DomainLayoutButton: React.FC = () => {
             await retryFailedWrites();
             if (latest.current.diagramId !== startId) return;
             // Apply may have failed before preferences were submitted.
-            await persistPreferences();
+            if (failedSave.current === 'automatic') {
+                if (!(await saveAutomaticPreference(autoArrange))) return;
+            } else await persistPreferences();
             setError('');
             if (failedSave.current === 'layout') {
                 automatic.dismiss();
@@ -711,6 +786,32 @@ export const DomainLayoutButton: React.FC = () => {
         } finally {
             setSaving(false);
         }
+    };
+
+    const retryPlacement =
+        !!preview && !stale && !!placementError && !preparedLayout;
+    const restart = !!preview && stale;
+    const recoverPlacement = () => {
+        const run = runs.at(-1);
+        if (!retryPlacement || !preview || busy || saving || placing || !run)
+            return;
+        setError('');
+        pendingPlacement.current = {
+            result: preview.result,
+            instructions: adjustments.current,
+            runId: run.id,
+            instruction: instruction.trim(),
+            keepInstruction: true,
+        };
+        setRuns((current) =>
+            current.map((item) =>
+                item.id === run.id
+                    ? { ...item, outcome: undefined, endedAt: undefined }
+                    : item
+            )
+        );
+        // Re-run only the local worker; retain the valid AI classification.
+        setPreview({ ...preview });
     };
 
     if (readonly) return null;
@@ -737,6 +838,23 @@ export const DomainLayoutButton: React.FC = () => {
                 )}
                 <span>{t('ai_domain_layout.title')}</span>
             </ToolbarButton>
+            {automatic.busy && automatic.connectionLabel && (
+                <span
+                    role="status"
+                    className="max-w-48 truncate px-1 text-xs text-muted-foreground"
+                    title={automatic.connectionLabel}
+                >
+                    {automatic.connectionLabel}
+                </span>
+            )}
+            {automatic.deferred && (
+                <span
+                    role="status"
+                    className="max-w-64 px-1 text-xs text-muted-foreground"
+                >
+                    {t('ai_domain_layout.draft_pending')}
+                </span>
+            )}
             {automatic.placed > 0 && (
                 <span role="status" className="px-2 text-xs">
                     {t('ai_domain_layout.incremental_applied', {
@@ -769,6 +887,7 @@ export const DomainLayoutButton: React.FC = () => {
                     >
                         <div
                             className="min-h-0 space-y-4 overflow-y-auto pr-1"
+                            ref={settingsPanel}
                             role="region"
                             aria-label={t('ai_domain_layout.studio.settings')}
                         >
@@ -824,6 +943,43 @@ export const DomainLayoutButton: React.FC = () => {
                                         ))}
                                 </div>
                             )}
+                            {preview && !stale && (
+                                <section className="space-y-2 rounded-lg border p-3">
+                                    <label className="block space-y-2 text-sm">
+                                        <span>
+                                            {t(
+                                                'ai_domain_layout.studio.adjust'
+                                            )}
+                                        </span>
+                                        <Textarea
+                                            rows={3}
+                                            maxLength={4000}
+                                            value={instruction}
+                                            onChange={(e) =>
+                                                setInstruction(e.target.value)
+                                            }
+                                            disabled={busy || saving}
+                                            placeholder={t(
+                                                'ai_domain_layout.studio.adjust_placeholder'
+                                            )}
+                                        />
+                                    </label>
+                                    <p className="text-xs text-muted-foreground">
+                                        {t(
+                                            'ai_domain_layout.studio.session_note'
+                                        )}
+                                    </p>
+                                </section>
+                            )}
+                            <AIExecutionDetails
+                                runs={runs}
+                                active={busy || placing}
+                                stage={
+                                    placing
+                                        ? (layoutProgress?.stage ?? 'layout')
+                                        : undefined
+                                }
+                            />
                             <AIModelSelect
                                 label={t('ai_domain_layout.model_choice')}
                                 connections={connections}
@@ -845,44 +1001,38 @@ export const DomainLayoutButton: React.FC = () => {
                                     setError('');
                                 }}
                             />
-                            <p className="text-xs text-muted-foreground">
-                                {config
-                                    ? connections.some((entry) =>
-                                          ['ready', 'detected'].includes(
-                                              entry.status
-                                          )
-                                      )
-                                        ? t(
-                                              'ai_domain_layout.context_summary',
-                                              {
-                                                  model: selectionLabel(
-                                                      connections,
-                                                      resolvedContext,
-                                                      true
-                                                  ),
-                                              }
-                                          )
-                                        : t('ai_domain_layout.key_required')
-                                    : t('ai_domain_layout.checking')}
-                            </p>
-                            <label className="block space-y-2 text-sm">
-                                <span>{t('ai_domain_layout.guidance')}</span>
-                                <Textarea
-                                    value={guidance}
-                                    onChange={(e) => {
-                                        setGuidance(e.target.value);
-                                        setPreview(undefined);
-                                    }}
-                                    placeholder={t(
-                                        'ai_domain_layout.guidance_placeholder'
-                                    )}
-                                    maxLength={4000}
-                                    disabled={
-                                        busy || saving || !preferencesReady
-                                    }
-                                    rows={3}
-                                />
-                            </label>
+                            {!config && (
+                                <p className="text-xs text-muted-foreground">
+                                    {t('ai_domain_layout.checking')}
+                                </p>
+                            )}
+                            {config && !selectedAvailable && (
+                                <p className="text-xs text-muted-foreground">
+                                    {t('ai_domain_layout.key_required')}
+                                </p>
+                            )}
+                            {!preview && (
+                                <label className="block space-y-2 text-sm">
+                                    <span>
+                                        {t('ai_domain_layout.guidance')}
+                                    </span>
+                                    <Textarea
+                                        value={guidance}
+                                        onChange={(e) => {
+                                            setGuidance(e.target.value);
+                                            setPreview(undefined);
+                                        }}
+                                        placeholder={t(
+                                            'ai_domain_layout.guidance_placeholder'
+                                        )}
+                                        maxLength={4000}
+                                        disabled={
+                                            busy || saving || !preferencesReady
+                                        }
+                                        rows={3}
+                                    />
+                                </label>
+                            )}
                             <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
                                 <label className="flex items-center gap-2 text-sm">
                                     <Checkbox
@@ -890,9 +1040,11 @@ export const DomainLayoutButton: React.FC = () => {
                                         disabled={
                                             busy || saving || !preferencesReady
                                         }
-                                        onCheckedChange={(checked) =>
-                                            setAutoArrange(checked === true)
-                                        }
+                                        onCheckedChange={(checked) => {
+                                            void saveAutomaticPreference(
+                                                checked === true
+                                            );
+                                        }}
                                     />
                                     {t('ai_domain_layout.auto_arrange')}
                                 </label>
@@ -951,24 +1103,6 @@ export const DomainLayoutButton: React.FC = () => {
                                                 selection.model
                                             );
                                         }
-                                    }}
-                                />
-                                <AIModelSelect
-                                    label={t('ai_domain_layout.context_model')}
-                                    lightweight
-                                    connections={connections}
-                                    value={contextCheck}
-                                    automatic={contextSelection(
-                                        connections,
-                                        primarySelection
-                                    )}
-                                    disabled={
-                                        busy || saving || !preferencesReady
-                                    }
-                                    onChange={(selection) => {
-                                        setContextCheck(selection);
-                                        setPreview(undefined);
-                                        setError('');
                                     }}
                                 />
                                 <p className="text-xs text-muted-foreground">
@@ -1066,60 +1200,6 @@ export const DomainLayoutButton: React.FC = () => {
                                         {t('ai_domain_layout.retry_saving')}
                                     </Button>
                                 )}
-
-                            <AIExecutionDetails
-                                runs={runs}
-                                active={busy || placing}
-                                stage={
-                                    placing
-                                        ? (layoutProgress?.stage ?? 'layout')
-                                        : undefined
-                                }
-                            />
-                            {preview && !stale && (
-                                <section className="space-y-2 border-t pt-3">
-                                    <label className="block space-y-2 text-sm">
-                                        <span>
-                                            {t(
-                                                'ai_domain_layout.studio.adjust'
-                                            )}
-                                        </span>
-                                        <Textarea
-                                            rows={3}
-                                            maxLength={4000}
-                                            value={instruction}
-                                            onChange={(e) =>
-                                                setInstruction(e.target.value)
-                                            }
-                                            disabled={busy || saving}
-                                            placeholder={t(
-                                                'ai_domain_layout.studio.adjust_placeholder'
-                                            )}
-                                        />
-                                    </label>
-                                    <p className="text-xs text-muted-foreground">
-                                        {t(
-                                            'ai_domain_layout.studio.session_note'
-                                        )}
-                                    </p>
-                                    <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        onClick={() => void generate(true)}
-                                        disabled={
-                                            !preparedLayout ||
-                                            !instruction.trim() ||
-                                            busy ||
-                                            saving ||
-                                            placing ||
-                                            !selectedAvailable ||
-                                            adjustments.current.length >= 8
-                                        }
-                                    >
-                                        {t('ai_domain_layout.studio.continue')}
-                                    </Button>
-                                </section>
-                            )}
                         </div>
                         <div
                             className="flex min-h-[440px] min-w-0 flex-col gap-3 overflow-hidden md:min-h-0"
@@ -1409,20 +1489,35 @@ export const DomainLayoutButton: React.FC = () => {
                         </Button>
                         <Button
                             variant="secondary"
-                            onClick={() => void generate()}
+                            onClick={() =>
+                                retryPlacement
+                                    ? recoverPlacement()
+                                    : void generate(!!preview && !restart)
+                            }
                             disabled={
-                                !selectedAvailable ||
-                                !preferencesReady ||
+                                (!retryPlacement &&
+                                    (!selectedAvailable ||
+                                        !preferencesReady)) ||
                                 busy ||
                                 placing ||
                                 saving ||
-                                !tables.length
+                                !tables.length ||
+                                (!!preview &&
+                                    !restart &&
+                                    !retryPlacement &&
+                                    (stale ||
+                                        !preparedLayout ||
+                                        !instruction.trim()))
                             }
                         >
                             {t(
-                                preview
-                                    ? 'ai_domain_layout.regenerate'
-                                    : 'ai_domain_layout.generate'
+                                retryPlacement
+                                    ? 'ai_domain_layout.retry_placement'
+                                    : restart
+                                      ? 'ai_domain_layout.restart'
+                                      : preview
+                                        ? 'ai_domain_layout.studio.continue'
+                                        : 'ai_domain_layout.generate'
                             )}
                         </Button>
                         {preview && (

@@ -274,6 +274,7 @@ export const BrowserStorageProvider: React.FC<React.PropsWithChildren> = ({
             return {
                 key: repository ?? `diagram:${diagramId}`,
                 managed: !!repository,
+                preserveLayout: true,
                 domains: businessDomainCatalog(
                     placements.map((table) => table.businessDomain)
                 ),
