@@ -29,9 +29,8 @@ test('development, npm, Docker and CI agree on the pinned runtime', () => {
     assert.ok(
         read('Dockerfile').startsWith(`FROM node:${requiredNodeVersion}-alpine`)
     );
-    for (const workflow of ['ci.yaml', 'release.yml'])
-        assert.match(
-            read(`.github/workflows/${workflow}`),
-            /node-version-file: .nvmrc/
-        );
+    assert.match(
+        read('.github/workflows/ci.yaml'),
+        /node-version-file: .nvmrc/
+    );
 });

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -15,6 +16,7 @@ export const commands = Object.freeze({
     start: 'tools/local-erd/server.mjs',
     stop: 'tools/local-erd/stop.mjs',
     sync: 'tools/local-erd/sync.mjs',
+    diagnostics: 'tools/local-erd/diagnostics-cli.mjs',
 });
 
 export const help = `KeepERD local ERD CLI
@@ -27,6 +29,7 @@ Commands:
   start   Start the local KeepERD server
   stop    Safely stop the local KeepERD server
   sync    Sync a repository branch into a local ERD
+  diagnostics  Inspect automatic error reporting and sanitized local records
 
 Options:
   -v, --version  Print the KeepERD version
@@ -39,15 +42,49 @@ export function commandScript(command) {
     return relativePath ? path.join(root, relativePath) : undefined;
 }
 
+async function reportFailure(command, code, commandToken, error) {
+    if (!['init', 'start', 'sync'].includes(command)) return;
+    try {
+        const { createDiagnostics } =
+            await import('../tools/local-erd/diagnostics.mjs');
+        const reporter = createDiagnostics();
+        try {
+            const receipt = reporter.takeReceipt(commandToken);
+            if (code !== 'PROCESS_SIGNAL' && receipt) {
+                if (receipt.fatal) await reporter.capture(receipt.failure);
+                return;
+            }
+            await reporter.capture({
+                component: 'cli',
+                operation: command,
+                stage: 'startup',
+                code,
+                error,
+            });
+        } finally {
+            reporter.close();
+        }
+    } catch {
+        /* Diagnostics never replace the original CLI outcome. */
+    }
+}
+
 function run(script, args) {
     return new Promise((resolve, reject) => {
+        const commandToken = randomUUID().replaceAll('-', '');
         const child = spawn(process.execPath, [script, ...args], {
             cwd: root,
-            env: { ...process.env, KEEPERD_CLI: '1' },
+            env: {
+                ...process.env,
+                KEEPERD_CLI: '1',
+                KEEPERD_DIAGNOSTICS_COMMAND: commandToken,
+            },
             stdio: 'inherit',
         });
         child.once('error', reject);
-        child.once('exit', (code, signal) => resolve({ code, signal }));
+        child.once('exit', (code, signal) =>
+            resolve({ code, signal, commandToken })
+        );
     });
 }
 
@@ -75,14 +112,27 @@ export async function main(args = process.argv.slice(2)) {
     }
     try {
         assertNodeRuntime();
-        const { code, signal } = await run(script, commandArgs);
+        const { code, signal, commandToken } = await run(script, commandArgs);
         if (signal) {
             console.error(`keeperd ${command} stopped by ${signal}.`);
+            if (!['SIGINT', 'SIGTERM'].includes(signal))
+                await reportFailure(command, 'PROCESS_SIGNAL', commandToken);
             return 1;
         }
+        if (code && ['init', 'start', 'sync'].includes(command))
+            await reportFailure(
+                command,
+                {
+                    init: 'INIT_FAILED',
+                    start: 'SERVER_START_FAILED',
+                    sync: 'SYNC_PROCESS_FAILED',
+                }[command],
+                commandToken
+            );
         return code ?? 1;
     } catch (error) {
         console.error(`keeperd ${command} could not start: ${error.message}`);
+        await reportFailure(command, 'CLI_START_FAILED', undefined, error);
         return 1;
     }
 }

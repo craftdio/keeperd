@@ -19,6 +19,7 @@ jobs:
             contents: read
         env:
             NODE_OPTIONS: --max-old-space-size=4096
+            KEEPERD_SENTRY_DSN: ''
 
         outputs:
             version: ${{ steps.version.outputs.version }}
@@ -94,6 +95,9 @@ jobs:
             - name: Run KeepERD CLI tests
               run: npm run local:test:cli
 
+            - name: Test Homebrew packaging helpers
+              run: node --test tools/homebrew/*.test.mjs
+
             - name: Build clean KeepERD production app
               run: |
                   set -euo pipefail
@@ -133,6 +137,7 @@ jobs:
                   test "${VERSION_OUTPUT}" = "KeepERD ${VERSION}"
                   node "${BUNDLE}/bin/keeperd.mjs" --help | grep -F 'keeperd <command> [options]'
                   node tools/ci/workspace-smoke.mjs "${BUNDLE}"
+                  node tools/ci/diagnostics-smoke.mjs "${BUNDLE}"
 
             - name: Check release archive contents
               env:
@@ -145,6 +150,39 @@ jobs:
                     bin/keeperd.mjs \
                     dist/index.html \
                     tools/local-erd/server.mjs \
+                    tools/local-erd/sync.mjs \
+                    tools/local-erd/schema-replay.mjs \
+                    tools/local-erd/state-paths.mjs \
+                    tools/local-erd/keeperd-version.mjs \
+                    tools/local-erd/introspect.sql \
+                    tools/local-erd/domain-layout.mjs \
+                    tools/local-erd/domain-layout-prompt.mjs \
+                    tools/local-erd/domain-layout-semantics.js \
+                    tools/local-erd/ai-api.mjs \
+                    tools/local-erd/ai-execution.mjs \
+                    tools/local-erd/ai-cli.mjs \
+                    tools/local-erd/ai-connections.mjs \
+                    tools/local-erd/ai-errors.mjs \
+                    tools/local-erd/ai-key-store.mjs \
+                    tools/local-erd/index.html \
+                    tools/local-erd/library.html \
+                    tools/local-erd/stop.mjs \
+                    tools/local-erd/stop-control.mjs \
+                    tools/local-erd/open-browser.mjs \
+                    tools/local-erd/database-detection.mjs \
+                    tools/local-erd/sql-database-detection.mjs \
+                    tools/local-erd/atlas-replay.mjs \
+                    tools/local-erd/flyway-config.mjs \
+                    tools/local-erd/alembic-replay.mjs \
+                    tools/local-erd/sync-errors.mjs \
+                    tools/local-erd/diagnostics.mjs \
+                    tools/local-erd/diagnostics-error.mjs \
+                    tools/local-erd/diagnostics-schema.js \
+                    tools/local-erd/diagnostics-api.mjs \
+                    tools/local-erd/diagnostics-cli.mjs \
+                    tools/local-erd/diagnostics-browser.js \
+                    tools/local-erd/diagnostics-config.json \
+                    src/lib/data/sql-import/sql-dialect.js \
                     tools/local-erd/node-runtime.mjs \
                     tools/local-erd/database-engines.js \
                     tools/local-erd/database-replay.mjs \
@@ -168,7 +206,7 @@ jobs:
                   do
                     echo "${CONTENTS}" | grep -Fx "keeperd-v${VERSION}/${REQUIRED}"
                   done
-                  if echo "${CONTENTS}" | grep -E '/(node_modules|\.git|\.local-erd)(/|$)|\.test\.(mjs|js)$|/generate-metadata-queries\.mjs$'; then
+                  if echo "${CONTENTS}" | grep -E '/(node_modules|\.git|\.local-erd)(/|$)|\.test\.(mjs|js)$|/generate-metadata-queries\.mjs$|/\.env[^/]*$|/ai-credentials\.json$|/diagnostics\.sqlite[^/]*$|/fixtures/|/dist/data/'; then
                     echo 'Release archive contains a forbidden path.' >&2
                     exit 1
                   fi

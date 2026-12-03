@@ -24,8 +24,14 @@ function fixture(t) {
     const state = path.join(project, 'state');
     const log = path.join(project, 'open.log');
     mkdirSync(tools, { recursive: true });
-    mkdirSync(path.join(project, 'src/lib'), { recursive: true });
-    for (const name of ['local-branch-merge.ts', 'repository-layout.ts'])
+    mkdirSync(path.join(project, 'src/lib/data/sql-import'), {
+        recursive: true,
+    });
+    for (const name of [
+        'local-branch-merge.ts',
+        'repository-layout.ts',
+        'data/sql-import/sql-dialect.js',
+    ])
         copyFileSync(
             new URL('../../src/lib/' + name, import.meta.url),
             path.join(project, 'src/lib', name)
@@ -53,7 +59,10 @@ export async function openDefaultBrowser(url) {
     return process.env.KEEPERD_OPEN_TEST_FAILURE ? 'failed' : 'opened';
 }`
     );
-    writeFileSync(path.join(project, 'dist/index.html'), '<body></body>');
+    writeFileSync(
+        path.join(project, 'dist/index.html'),
+        '<html><head></head><body></body></html>'
+    );
     writeFileSync(
         path.join(project, 'dist/.keeperd-build.json'),
         '{"sourceRevision":null}'
@@ -138,6 +147,10 @@ test(
         assert.doesNotMatch(diagram, /← 브랜치 목록/);
         assert.match(diagram, /vite:preloadError/);
         assert.match(diagram, /src="\/sync-ui\.js"/);
+        assert.match(
+            diagram,
+            /<head><script type="module" src="\/diagnostics-browser\.js"><\/script>/
+        );
         const home = await fetch(url).then((r) => r.text());
         assert.match(home, /KeepERD/);
     }

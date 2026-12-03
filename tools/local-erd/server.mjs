@@ -1,4 +1,6 @@
 import { databaseEngines } from './database-engines.js';
+import { createDiagnostics } from './diagnostics.mjs';
+import { diagnosticsRequest } from './diagnostics-api.mjs';
 import { assertNodeRuntime } from './node-runtime.mjs';
 assertNodeRuntime();
 import { createServer } from 'node:http';
@@ -20,8 +22,9 @@ import { createLocalBranchReader } from './local-branches.mjs';
 import { hasCurrentBuild } from './build-state.mjs';
 import { localCommand } from './cli-command.mjs';
 import { stateDirectory } from './state-paths.mjs';
-import { acquireStateLock } from './state-lock.mjs';
+import { acquireStateLock, StateLockError } from './state-lock.mjs';
 import { nodeCommand } from './node-command.mjs';
+import { createDomainLayoutApi } from './domain-layout.mjs';
 import {
     openWorkspace,
     readSnapshots,
@@ -55,6 +58,9 @@ import {
     LocalSourceError,
 } from './local-source.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
+const domainLayoutApi = createDomainLayoutApi({
+    root: path.resolve(root, '../..'),
+});
 let startOptions;
 try {
     startOptions = parseStartOptions(process.argv.slice(2));
@@ -68,6 +74,23 @@ if (startOptions.help) {
 }
 const dist = path.resolve(root, '../../dist');
 const state = stateDirectory();
+const diagnostics = createDiagnostics({ state });
+let serverReady = false;
+diagnostics.note({ component: 'server', operation: 'start', stage: 'startup' });
+process.once('exit', () => diagnostics.close());
+process.on('uncaughtExceptionMonitor', (error) =>
+    diagnostics.record(
+        {
+            component: 'server',
+            operation: 'start',
+            stage: serverReady ? 'request' : 'startup',
+            code: 'UNEXPECTED_ERROR',
+            errorType: error?.name,
+            error,
+        },
+        { fatal: true }
+    )
+);
 const localBranchReader = createLocalBranchReader();
 const port = Number(process.env.LOCAL_ERD_PORT ?? 18777);
 let workspace;
@@ -87,6 +110,8 @@ try {
     stateLock = acquireStateLock(state, { command: 'start', port });
 } catch (error) {
     console.error(error.message);
+    if (error instanceof StateLockError)
+        diagnostics.record({ code: 'KEEPERD_ALREADY_RUNNING' });
     process.exit(1);
 }
 const releaseStateLock = () => stateLock.release();
@@ -220,6 +245,7 @@ function startSync(
             stdio: ['ignore', 'pipe', 'pipe'],
             env: {
                 ...process.env,
+                KEEPERD_DIAGNOSTICS_COMMAND: '',
                 KEEPERD_LOCK_TOKEN: stateLock.token,
             },
         }
@@ -245,12 +271,19 @@ function startSync(
         errors = (errors + chunk.toString()).slice(-1024 * 1024);
     });
     child.on('error', (error) => {
+        void diagnostics.capture({
+            component: 'server',
+            operation: 'sync',
+            stage: 'startup',
+            code: 'SYNC_PROCESS_FAILED',
+            error,
+        });
         Object.assign(job, {
             status: 'error',
             message: `동기화 실행 실패: ${error.message}`,
         });
     });
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
         if (job.status === 'error') return;
         if (code === 0)
             Object.assign(job, {
@@ -265,13 +298,37 @@ function startSync(
             } catch {
                 /* No raw subprocess output is exposed. */
             }
+            if (
+                !/^[a-f0-9]{32}$/.test(detail?.diagnosticEventId ?? '') &&
+                ![
+                    'SCHEMA_SELECTION_REQUIRED',
+                    'DATABASE_SELECTION_REQUIRED',
+                    'DATABASE_TYPE_MISMATCH',
+                ].includes(detail?.code) &&
+                !['SIGINT', 'SIGTERM'].includes(signal)
+            )
+                void diagnostics.capture({
+                    component: 'server',
+                    operation: 'sync',
+                    stage: 'request',
+                    code: 'SYNC_PROCESS_FAILED',
+                });
             Object.assign(job, {
-                status:
-                    detail?.code === 'SCHEMA_SELECTION_REQUIRED'
-                        ? 'selection-required'
-                        : 'error',
+                status: [
+                    'SCHEMA_SELECTION_REQUIRED',
+                    'DATABASE_SELECTION_REQUIRED',
+                    'DATABASE_TYPE_MISMATCH',
+                ].includes(detail?.code)
+                    ? 'selection-required'
+                    : 'error',
                 ...(Array.isArray(detail?.candidates)
                     ? { candidates: detail.candidates }
+                    : {}),
+                ...(detail?.databaseDetection
+                    ? {
+                          databaseDetection: detail.databaseDetection,
+                          schemaSelection: detail.schemaSelection,
+                      }
                     : {}),
                 code: detail?.code ?? 'SYNC_FAILED',
                 message:
@@ -431,9 +488,19 @@ const server = createServer(async (req, res) => {
                     '/api/local/check',
                     '/api/library',
                     '/api/workspace',
+                    '/api/ai/domain-layout',
+                    '/api/diagnostics',
                 ].includes(url.pathname)
             ) {
                 res.writeHead(404).end();
+                return;
+            }
+            if (url.pathname === '/api/ai/domain-layout') {
+                await domainLayoutApi(req, res);
+                return;
+            }
+            if (url.pathname === '/api/diagnostics') {
+                await diagnosticsRequest(req, res, diagnostics);
                 return;
             }
             const config = JSON.parse(
@@ -833,6 +900,14 @@ const server = createServer(async (req, res) => {
                     }).end(JSON.stringify(result.value));
                 } catch (error) {
                     const failure = githubFailure(error);
+                    void diagnostics.capture({
+                        component: 'server',
+                        operation: 'start',
+                        stage: 'request',
+                        code: failure.diagnosticCode,
+                        httpStatus: failure.status,
+                        error,
+                    });
                     res.writeHead(failure.status, {
                         'Content-Type': 'application/json',
                         'Cache-Control': 'no-store',
@@ -878,6 +953,14 @@ const server = createServer(async (req, res) => {
                     }).end(JSON.stringify({ branches: result.value }));
                 } catch (error) {
                     const failure = githubFailure(error);
+                    void diagnostics.capture({
+                        component: 'server',
+                        operation: 'start',
+                        stage: 'request',
+                        code: failure.diagnosticCode,
+                        httpStatus: failure.status,
+                        error,
+                    });
                     res.writeHead(failure.status, {
                         'Content-Type': 'application/json',
                         'Cache-Control': 'no-store',
@@ -1011,6 +1094,7 @@ const server = createServer(async (req, res) => {
                 '/layout-transfer.js',
                 '/layout-package.js',
                 '/layout-table-picker.js',
+                '/diagnostics-browser.js',
             ].includes(url.pathname)
         ) {
             res.writeHead(200, {
@@ -1052,6 +1136,20 @@ const server = createServer(async (req, res) => {
             file = path.join(dist, 'index.html');
         }
         let body = await readFile(file);
+        if (
+            [
+                path.join(dist, 'index.html'),
+                path.join(root, 'index.html'),
+            ].includes(file)
+        )
+            body = Buffer.from(
+                body
+                    .toString()
+                    .replace(
+                        '<head>',
+                        '<head><script type="module" src="/diagnostics-browser.js"></script>'
+                    )
+            );
         if (file === path.join(dist, 'index.html'))
             body = Buffer.from(
                 body
@@ -1067,7 +1165,15 @@ const server = createServer(async (req, res) => {
             'Cache-Control': 'no-store',
             'X-Content-Type-Options': 'nosniff',
         }).end(body);
-    } catch {
+    } catch (error) {
+        void diagnostics.capture({
+            component: 'server',
+            operation: 'start',
+            stage: 'request',
+            code: 'SERVER_REQUEST_FAILED',
+            httpStatus: 500,
+            error,
+        });
         res.writeHead(500).end('Local ERD server error');
     }
 });
@@ -1078,6 +1184,7 @@ server.listen(port, '127.0.0.1', () => {
     const listeningPort = server.address().port;
     stateLock.updatePort(listeningPort);
     localhostServer.listen(listeningPort, '::1', () => {
+        serverReady = true;
         const url = `http://localhost:${listeningPort}/`;
         console.log(`KeepERD: ${url}`);
         if (!startOptions.noOpen)

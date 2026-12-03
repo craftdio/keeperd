@@ -1,3 +1,4 @@
+import { schemaReplayFingerprint } from './schema-replay.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -53,6 +54,255 @@ const snapshot = (item, revision = '1') => ({
             repositoryUrl: 'https://github.com/example/backend',
         },
     ],
+});
+
+test('persists domain metadata and repository consent across schema updates, branches and SQLite reopen', (t) => {
+    const f = fixture(t);
+    const main = diagram();
+    main.tables[0].businessDomain = {
+        id: 'identity',
+        name: 'Identity',
+        color: '#6366f1',
+        role: 'core',
+        confidence: 'high',
+        reason: 'Account lifecycle',
+    };
+    f.store.syncSnapshots(snapshot(main));
+    const initial = f.store.view({
+        kind: 'business-domains',
+        diagramId: main.id,
+    }).value;
+    assert.deepEqual(initial, {
+        key: 'https://github.com/example/backend',
+        managed: true,
+        domains: [{ id: 'identity', name: 'Identity', color: '#6366f1' }],
+        pendingTableIds: [],
+    });
+    f.store.mutate({
+        revision: f.store.view().revision,
+        action: 'updateConfig',
+        params: {
+            domainLayouts: {
+                [initial.key]: {
+                    model: 'gpt-6.1-sol',
+                    incrementalModel: 'gpt-6-luna',
+                    autoArrange: true,
+                    includeComments: true,
+                },
+            },
+        },
+    });
+    const incoming = diagram();
+    incoming.tables.push({ ...diagram('fresh').tables[0], name: 'invoices' });
+    f.store.syncSnapshots(snapshot(incoming, '2'));
+    const synced = f.store.view({
+        kind: 'diagram',
+        diagramId: main.id,
+        includes: ['tables'],
+    }).value;
+    assert.deepEqual(
+        synced.tables[0].businessDomain,
+        main.tables[0].businessDomain
+    );
+    assert.equal(synced.tables[1].businessDomain, undefined);
+    const first = JSON.stringify(synced.tables[0]);
+    const added = {
+        ...synced.tables[1],
+        x: 700,
+        y: 20,
+        color: '#0FA958',
+        businessDomain: {
+            id: 'billing',
+            name: 'Billing',
+            color: '#0FA958',
+            role: 'core',
+            confidence: 'high',
+            reason: 'Invoices',
+        },
+    };
+    f.store.mutate({
+        revision: f.store.view().revision,
+        action: 'putTable',
+        params: { diagramId: main.id, table: added },
+    });
+    const feature = diagram('feature');
+    f.store.syncSnapshots(snapshot(feature));
+    const reopened = f.reopen();
+    const domainScope = reopened.view({
+        kind: 'business-domains',
+        diagramId: feature.id,
+    }).value;
+    assert.deepEqual(
+        domainScope.domains.map((domain) => domain.id),
+        ['billing', 'identity']
+    );
+    assert.equal(domainScope.key, initial.key);
+    assert.equal(
+        JSON.stringify(
+            reopened.view({
+                kind: 'diagram',
+                diagramId: main.id,
+                includes: ['tables'],
+            }).value.tables[0]
+        ),
+        first
+    );
+    assert.equal(
+        reopened.view({ kind: 'config' }).value.domainLayouts[initial.key]
+            .incrementalModel,
+        'gpt-6-luna'
+    );
+    assert.equal(
+        reopened.view({
+            kind: 'diagram',
+            diagramId: feature.id,
+            includes: ['tables'],
+        }).value.tables[0].businessDomain.id,
+        'identity'
+    );
+});
+
+test('tracks actual schema additions and never requeues an undone assignment in another branch', (t) => {
+    const { store } = fixture(t);
+    const main = diagram();
+    const domain = {
+        id: 'identity',
+        name: 'Identity',
+        color: '#6366f1',
+        role: 'core',
+        confidence: 'high',
+        reason: 'Accounts',
+    };
+    const scope = () =>
+        store.view({ kind: 'business-domains', diagramId: main.id }).value;
+    store.syncSnapshots(snapshot(main));
+    assert.deepEqual(scope().pendingTableIds, []);
+    const put = (table) =>
+        store.mutate({
+            revision: store.view().revision,
+            action: 'putTable',
+            params: { diagramId: main.id, table },
+        });
+    put({ ...main.tables[0], businessDomain: domain });
+    assert.deepEqual(scope().pendingTableIds, []);
+    store.mutate({
+        revision: store.view().revision,
+        action: 'updateConfig',
+        params: {
+            domainLayouts: {
+                'https://github.com/example/backend': {
+                    model: 'gpt-6.1-sol',
+                    incrementalModel: 'gpt-6-luna',
+                    autoArrange: true,
+                    includeComments: true,
+                },
+            },
+        },
+    });
+    put({ ...main.tables[0], businessDomain: null });
+    const feature = diagram('feature');
+    feature.tables.push({
+        ...diagram('school').tables[0],
+        name: 'schools',
+        businessDomain: { ...domain, id: 'education', name: 'Education' },
+    });
+    store.syncSnapshots(snapshot(feature));
+    store.mutate({
+        revision: store.view().revision,
+        action: 'putTable',
+        params: { diagramId: feature.id, table: feature.tables[1] },
+    });
+    assert.equal(scope().domains.length, 1);
+    assert.deepEqual(scope().pendingTableIds, []);
+    const next = diagram();
+    const invoice = { ...diagram('invoice').tables[0], name: 'invoices' };
+    next.tables.push(invoice);
+    store.syncSnapshots(snapshot(next, '2'));
+    assert.deepEqual(scope().pendingTableIds, [invoice.id]);
+    put({
+        ...invoice,
+        businessDomain: { ...domain, id: 'billing', name: 'Billing' },
+    });
+    put({ ...invoice, businessDomain: null });
+    store.syncSnapshots(snapshot(next, '3'));
+    assert.deepEqual(scope().pendingTableIds, []);
+    const another = diagram('another');
+    another.tables.push({ ...invoice, id: 'another-invoice' });
+    store.syncSnapshots(snapshot(another));
+    assert.deepEqual(
+        store.view({ kind: 'business-domains', diagramId: another.id }).value
+            .pendingTableIds,
+        []
+    );
+    const manual = { ...diagram('manual').tables[0], name: 'manual_items' };
+    const withManual = { ...next, tables: [...next.tables, manual] };
+    store.syncSnapshots(snapshot(withManual, '4'));
+    assert.deepEqual(scope().pendingTableIds, [manual.id]);
+    store.mutate({
+        revision: store.view().revision,
+        action: 'updateTable',
+        params: { id: manual.id, attributes: { x: 777, y: 888 } },
+    });
+    assert.deepEqual(scope().pendingTableIds, []);
+    store.syncSnapshots(snapshot(withManual, '5'));
+    assert.deepEqual(scope().pendingTableIds, []);
+    const undoneSave = {
+        ...diagram('undone-save').tables[0],
+        name: 'undone_save',
+    };
+    const withUndone = {
+        ...withManual,
+        tables: [...withManual.tables, undoneSave],
+    };
+    store.syncSnapshots(snapshot(withUndone, '6'));
+    assert.deepEqual(scope().pendingTableIds, [undoneSave.id]);
+    put({ ...undoneSave, businessDomain: domain });
+    put(undoneSave);
+    store.syncSnapshots(snapshot(withUndone, '7'));
+    assert.deepEqual(scope().pendingTableIds, []);
+    const measured = {
+        ...diagram('measured').tables[0],
+        name: 'measured_new_table',
+    };
+    store.syncSnapshots(
+        snapshot(
+            { ...withUndone, tables: [...withUndone.tables, measured] },
+            '8'
+        )
+    );
+    store.mutate({
+        revision: store.view().revision,
+        action: 'putTable',
+        params: {
+            diagramId: main.id,
+            table: measured,
+            settleDomainPending: false,
+        },
+    });
+    assert.deepEqual(scope().pendingTableIds, [measured.id]);
+    store.mutate({
+        revision: store.view().revision,
+        action: 'putTable',
+        params: {
+            diagramId: main.id,
+            table: { ...measured, order: 17, width: 320 },
+            settleDomainPending: true,
+        },
+    });
+    assert.deepEqual(scope().pendingTableIds, [measured.id]);
+    // A deep-copied full-table write from an unrelated Undo is not placement.
+    put({ ...measured, order: 17, width: 320 });
+    assert.deepEqual(scope().pendingTableIds, [measured.id]);
+    store.mutate({
+        revision: store.view().revision,
+        action: 'putTable',
+        params: {
+            diagramId: main.id,
+            table: { ...measured, x: measured.x + 10 },
+            settleDomainPending: true,
+        },
+    });
+    assert.deepEqual(scope().pendingTableIds, []);
 });
 
 test('validates partial layout mutations at the SQLite boundary and rejects stale writes', (t) => {
@@ -665,4 +915,74 @@ test('preserves new Area and note IDs across subsequent edits and rolls back a f
         })
     );
     assert.deepEqual(store.view(), before);
+});
+
+test('same Git commit with a different replay basis refreshes persisted schema in both directions', (t) => {
+    const { store } = fixture(t);
+    const sha = 'a'.repeat(40);
+    const versioned = {
+        id: 'atlas:sql-migrations:db/migration',
+        kind: 'sql-migrations',
+        runner: 'atlas',
+        atlas: { mode: 'versioned', targets: ['db/migration'] },
+        files: ['db/migration/001.sql'],
+    };
+    const declared = {
+        id: 'atlas:atlas-schema:db/schema',
+        kind: 'atlas-schema',
+        runner: 'atlas',
+        atlas: { mode: 'declarative', targets: ['db/schema'] },
+        files: ['db/schema/users.sql'],
+    };
+    const files = new Map([
+        ['db/migration/001.sql', 'CREATE TABLE users(id bigint);'],
+        [
+            'db/schema/users.sql',
+            'CREATE TABLE users(id bigint); CREATE TABLE declared_only(id bigint);',
+        ],
+    ]);
+    const revision = (source) =>
+        `${sha}:${schemaReplayFingerprint(source, files)}:postgresql`;
+    const first = diagram();
+    store.syncSnapshots(snapshot(first, revision(versioned)));
+    const next = structuredClone(first);
+    next.tables.push({
+        ...next.tables[0],
+        id: 'declared-only',
+        name: 'declared_only',
+    });
+    store.syncSnapshots(snapshot(next, revision(declared)));
+    assert.deepEqual(
+        store.view().diagrams[0].tables.map((table) => table.name),
+        ['users', 'declared_only']
+    );
+    store.syncSnapshots(snapshot(first, revision(versioned)));
+    assert.deepEqual(
+        store.view().diagrams[0].tables.map((table) => table.name),
+        ['users']
+    );
+    const common = {
+        kind: 'flyway',
+        runner: 'flyway',
+        files: ['db/migration/001.sql'],
+        profile: {
+            schemas: ['first'],
+            defaultSchema: 'first',
+            placeholders: { schema: 'first' },
+        },
+    };
+    assert.notEqual(
+        schemaReplayFingerprint(common, files),
+        schemaReplayFingerprint(
+            {
+                ...common,
+                profile: {
+                    schemas: ['second'],
+                    defaultSchema: 'second',
+                    placeholders: { schema: 'second' },
+                },
+            },
+            files
+        )
+    );
 });

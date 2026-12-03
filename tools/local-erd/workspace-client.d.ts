@@ -20,6 +20,7 @@ type Collection =
     | 'customTypes'
     | 'notes';
 export type WorkspaceSelection =
+    | { kind: 'business-domains'; diagramId: string }
     | { kind: 'config' }
     | { kind: 'filter'; diagramId: string }
     | { kind: 'diagrams'; includes?: Collection[] }
@@ -31,5 +32,6 @@ export function readWorkspace(options: {
     selection: WorkspaceSelection;
 }): Promise<unknown>;
 export function writeWorkspace(action: string, params: unknown): Promise<void>;
+export function retryWorkspaceWrites(): Promise<void>;
 export function workspaceNotice(message: string): void;
 export function workspaceBackup(id: number): Promise<unknown>;

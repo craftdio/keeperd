@@ -9,11 +9,13 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       # The production Vite build exceeds Node's default ~2 GB heap on the
       # hosted Ubuntu runner. Keep this explicit so the PR and release paths
       # validate the same build rather than failing before KeepERD checks run.
       NODE_OPTIONS: --max-old-space-size=4096
+      KEEPERD_SENTRY_DSN: ''
 
     steps:
       - name: Checkout repository
@@ -41,6 +43,9 @@ jobs:
       - name: Run KeepERD CLI tests
         run: npm run local:test:cli
 
+      - name: Test Homebrew packaging helpers
+        run: node --test tools/homebrew/*.test.mjs
+
       - name: Build KeepERD local app
         run: npm run local:build
 
@@ -64,6 +69,36 @@ jobs:
             bin/keeperd.mjs \
             dist/index.html \
             tools/local-erd/server.mjs \
+            tools/local-erd/sync.mjs \
+            tools/local-erd/schema-replay.mjs \
+            tools/local-erd/state-paths.mjs \
+            tools/local-erd/keeperd-version.mjs \
+            tools/local-erd/introspect.sql \
+            tools/local-erd/domain-layout.mjs \
+            tools/local-erd/domain-layout-prompt.mjs \
+            tools/local-erd/domain-layout-semantics.js \
+            tools/local-erd/ai-api.mjs \
+            tools/local-erd/ai-execution.mjs \
+            tools/local-erd/ai-cli.mjs \
+            tools/local-erd/ai-connections.mjs \
+            tools/local-erd/ai-errors.mjs \
+            tools/local-erd/ai-key-store.mjs \
+            tools/local-erd/index.html \
+            tools/local-erd/library.html \
+            tools/local-erd/database-detection.mjs \
+            tools/local-erd/sql-database-detection.mjs \
+            tools/local-erd/atlas-replay.mjs \
+            tools/local-erd/flyway-config.mjs \
+            tools/local-erd/alembic-replay.mjs \
+            tools/local-erd/sync-errors.mjs \
+            tools/local-erd/diagnostics.mjs \
+            tools/local-erd/diagnostics-error.mjs \
+            tools/local-erd/diagnostics-schema.js \
+            tools/local-erd/diagnostics-api.mjs \
+            tools/local-erd/diagnostics-cli.mjs \
+            tools/local-erd/diagnostics-browser.js \
+            tools/local-erd/diagnostics-config.json \
+            src/lib/data/sql-import/sql-dialect.js \
             tools/local-erd/node-runtime.mjs \
             tools/local-erd/database-engines.js \
             tools/local-erd/database-replay.mjs \
@@ -90,7 +125,7 @@ jobs:
           do
             grep -Fxq "keeperd-v${VERSION}/${REQUIRED}" <<< "${CONTENTS}"
           done
-          if grep -E '/(node_modules|\.git|\.local-erd)(/|$)|\.test\.(mjs|js)$|/generate-metadata-queries\.mjs$' <<< "${CONTENTS}"; then
+          if grep -E '/(node_modules|\.git|\.local-erd)(/|$)|\.test\.(mjs|js)$|/generate-metadata-queries\.mjs$|/\.env[^/]*$|/ai-credentials\.json$|/diagnostics\.sqlite[^/]*$|/fixtures/|/dist/data/' <<< "${CONTENTS}"; then
             echo 'Release archive contains a forbidden path.' >&2
             exit 1
           fi
@@ -100,3 +135,4 @@ jobs:
           test "$(node "${BUNDLE}/bin/keeperd.mjs" --version)" = "KeepERD ${VERSION}"
           node "${BUNDLE}/bin/keeperd.mjs" --help | grep -Fq 'keeperd <command> [options]'
           node tools/ci/workspace-smoke.mjs "${BUNDLE}"
+          node tools/ci/diagnostics-smoke.mjs "${BUNDLE}"

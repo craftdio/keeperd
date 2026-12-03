@@ -53,6 +53,7 @@ Turn versioned schemas into ERDs. Sync GitHub or local branches, compare changes
 | Persistent Layout | Keep table positions, sizes, colors, Areas, and notes across branches. |
 | Local Storage     | Share one local workspace across browsers and profiles.                |
 | Layout Sharing    | Share all or selected table layouts within the same repository.        |
+| Domain Layout     | Organize tables into business maps using personal API keys or supported AI CLIs. |
 
 <a id="how-to-get-started"></a>
 

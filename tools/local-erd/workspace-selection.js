@@ -21,6 +21,7 @@ export function normalizeWorkspaceSelection(value) {
             'diagram',
             'collection',
             'entity',
+            'business-domains',
         ].includes(kind)
     )
         invalid();
@@ -34,7 +35,15 @@ export function normalizeWorkspaceSelection(value) {
             invalid();
         return value[key];
     };
-    if (['filter', 'diagram', 'collection', 'entity'].includes(kind))
+    if (
+        [
+            'filter',
+            'diagram',
+            'collection',
+            'entity',
+            'business-domains',
+        ].includes(kind)
+    )
         result.diagramId = id('diagramId');
     if (['collection', 'entity'].includes(kind)) {
         if (!workspaceCollections.includes(value.collection)) invalid();
@@ -74,7 +83,35 @@ export function selectWorkspaceValue(state, selection) {
             selectDiagramValue(diagram, includes)
         );
     const diagram = state.diagrams.find((item) => item.id === diagramId);
+    if (kind === 'business-domains')
+        return {
+            key: `diagram:${diagramId}`,
+            managed: false,
+            domains: selectBusinessDomains(diagram?.tables ?? []),
+        };
     if (kind === 'diagram') return selectDiagramValue(diagram, includes);
     const rows = diagram?.[collection] ?? [];
     return kind === 'collection' ? rows : rows.find((row) => row.id === id);
+}
+
+export function selectBusinessDomains(placements) {
+    const domains = new Map();
+    for (const { businessDomain: domain } of placements) {
+        if (
+            !domain ||
+            typeof domain.id !== 'string' ||
+            !domain.id.length ||
+            domain.id.length > 100 ||
+            typeof domain.name !== 'string' ||
+            !domain.name.length ||
+            domain.name.length > 120 ||
+            typeof domain.color !== 'string' ||
+            !/^#[0-9a-f]{6}$/i.test(domain.color) ||
+            domains.has(domain.id)
+        )
+            continue;
+        const { id, name, color } = domain;
+        domains.set(id, { id, name, color });
+    }
+    return [...domains.values()].sort((a, b) => a.id.localeCompare(b.id));
 }

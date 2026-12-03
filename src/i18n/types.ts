@@ -1,15 +1,15 @@
 import type { en } from './locales/en';
 
 export type LanguageTranslation = {
-    // New color controls fall back to English until each locale is translated.
+    // New controls fall back to English until each locale is translated.
     translation: Omit<
         typeof en.translation,
-        'color_picker' | 'selected_table_colors'
+        'color_picker' | 'selected_table_colors' | 'ai_domain_layout'
     > &
         Partial<
             Pick<
                 typeof en.translation,
-                'color_picker' | 'selected_table_colors'
+                'color_picker' | 'selected_table_colors' | 'ai_domain_layout'
             >
         >;
 };

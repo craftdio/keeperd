@@ -34,6 +34,8 @@ npm run local:build
 
 ## Open a pull request
 
+Changes to error diagnostics must preserve the [allowlisted data boundary](tools/local-erd/DIAGNOSTICS.md). Use synthetic inputs and an isolated state directory; CI smoke tests disable external reporting.
+
 1. Check this repository's issues and describe the problem or intended behavior.
 2. Keep the change focused and add regression coverage when behavior changes.
 3. Explain the resulting behavior and relevant verification in the pull request.

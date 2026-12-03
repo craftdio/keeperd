@@ -54,7 +54,7 @@ keeperd init --local=/absolute/path/to/backend --branch=main
 keeperd start
 ```
 
-Schema inputs are automatically detected from static Atlas configuration and SQL files at any repository depth, using the selected database engine (PostgreSQL 17 by default). Clear inputs run automatically; different service/environment inputs prompt for a choice. Some configured repositories use dedicated Flyway, Alembic, or Airflow runners. See the [usage guide](README.md) for supported inputs.
+Schema inputs are automatically detected from static Atlas configuration and SQL files at any repository depth, using a confirmed database engine; uncertain detection requests an explicit choice. Clear inputs run automatically; different service/environment inputs prompt for a choice. Atlas SQL projects use official isolated replay, with versioned migrations as the linked project default. Static Flyway and Spring SQL settings are discovered; dedicated Alembic and Airflow profiles remain supported. The Sync information tooltip shows the basis and offers **입력 방식 변경**. See the [usage guide](README.md) for supported inputs.
 
 For a non-PostgreSQL local repository without an Atlas engine declaration, include the engine on the first initialization, for example `keeperd init --local=/absolute/path/to/backend --branch=main --database=mysql`.
 
@@ -71,6 +71,8 @@ To stop the server, press `Ctrl+C` in its terminal or run `keeperd stop` in anot
 Your workspace is saved locally in SQLite. The selected database engine runs temporarily inside Docker to reproduce schemas; no database server installation or production database connection is needed. See the [supported engines and runtime requirements](README.md#supported-schema-inputs). On macOS, the default data directory is `~/Library/Application Support/KeepERD/`. Browsers connected to a server using the same data directory share the workspace. To move layouts to another computer, export workspace JSON and apply it to an ERD from the same repository. Matching tables can receive layouts across different branches and commits. See [storage and recovery](SQLITE.md).
 
 ## Upgrade
+
+New unexpected errors are reported automatically to the configured Sentry project, without a consent checkbox or reporting toggle. See [diagnostic inspection and Sentry/Discord setup](DIAGNOSTICS.md) for the exact fields, safe server stacks, country/city/region enrichment and IP/identity scrubbing and operator override. This behavior is included in KeepERD 0.1.8; Discord notifications are managed separately by the maintainer.
 
 ```sh
 keeperd stop
@@ -129,9 +131,9 @@ The original directory is preserved. See [development](../../CONTRIBUTING.md) an
 <details>
 <summary>Release workflow (maintainers)</summary>
 
-This repository publishes KeepERD releases from `main`. Product versions come from `KEEPERD_VERSION`, independently of ChartDB's `package.json` version. After validation, push a matching `vX.Y.Z` tag for a commit on `main`; the release workflow checks the version, release notes, main-branch ancestry, tests, bundle, and checksum before publishing. Update the Homebrew formula separately after the release is available.
+This repository publishes KeepERD releases from `main`. Product versions come from `KEEPERD_VERSION`, independently of ChartDB's `package.json` version. After validation, push a matching `vX.Y.Z` tag for a commit on `main`; the release workflow checks the version, release notes, main-branch ancestry, tests, bundle and checksum before publishing. Update the Homebrew formula separately after the release is available.
 
-The release bundle does not include Node. The [Homebrew formula](https://github.com/craftdio/homebrew-keeperd) supplies KeepERD's exact runtime privately; it does not replace the system Node. After publishing a release, follow the tap's [formula update workflow](https://github.com/craftdio/homebrew-keeperd#maintainers). See the [release workflow](../../.github/workflows/release.yml) for validation and publishing checks.
+The release bundle does not include Node. The [Homebrew formula](https://github.com/craftdio/homebrew-keeperd) supplies KeepERD's exact runtime privately; it does not replace the system Node. After publishing a release, follow the tap's [formula update workflow](https://github.com/craftdio/homebrew-keeperd#maintainers). See the [release workflow](../../.github/workflows/release.yml) for publishing checks and the [Homebrew promotion tools](../homebrew/README.md) for dependency policy and validation.
 
 </details>
 

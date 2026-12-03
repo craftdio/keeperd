@@ -48,7 +48,15 @@ test(
             );
             for (let attempt = 0; attempt < 60; attempt++) {
                 try {
-                    docker('exec', postgres, 'pg_isready', '-U', 'postgres');
+                    docker(
+                        'exec',
+                        postgres,
+                        'pg_isready',
+                        '-h',
+                        '127.0.0.1',
+                        '-U',
+                        'postgres'
+                    );
                     break;
                 } catch (error) {
                     if (attempt === 59) throw error;

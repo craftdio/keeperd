@@ -1,4 +1,5 @@
 import { databaseEngines } from './database-engines.js';
+import { mountDiagnosticsUI } from './diagnostics-browser.js';
 import {
     canonicalRepository,
     summarizeSchemaDifference,
@@ -25,14 +26,14 @@ const arrow =
 const infoIcon =
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>';
 const style = document.createElement('style');
-style.textContent = `#erd-sync{position:fixed;top:58px;right:22px;z-index:100000;font:13px system-ui;color:#e2e8f0}#erd-sync button{display:flex;align-items:center;justify-content:center;gap:8px;background:#172131;color:#e2e8f0;border:1px solid #364152;border-radius:9px;padding:9px 15px;font:inherit;cursor:pointer;box-shadow:0 3px 12px #0003}#erd-sync button:hover{background:#263449;border-color:#818cf8}#erd-sync button:focus-visible{outline:2px solid #a5b4fc;outline-offset:3px}#erd-sync button:disabled{cursor:wait;opacity:.8}#erd-sync.busy svg{animation:erd-spin 1s linear infinite}@keyframes erd-spin{to{transform:rotate(360deg)}}#erd-sync-panel{display:none;position:fixed;inset:0;z-index:100001;background:#080f1bc9;place-items:center;font:14px system-ui;color:#e2e8f0}#erd-sync-panel.visible{display:grid}#erd-sync-panel section{width:min(370px,calc(100vw - 64px));padding:28px;background:#111c2e;border:1px solid #334155;border-radius:16px;box-shadow:0 24px 80px #0008}#erd-sync-panel h2{margin:0 0 12px;font-size:18px}#erd-sync-panel p{line-height:1.6;color:#aebbd0;margin:12px 0}#erd-sync-panel progress{width:100%;height:8px;accent-color:#818cf8}#erd-sync-panel button{margin-top:10px;border:1px solid #475569;background:#25324a;color:white;padding:8px 14px;border-radius:7px;cursor:pointer}@media(prefers-reduced-motion:reduce){#erd-sync.busy svg{animation:none}}`;
+style.textContent = `#erd-sync{position:fixed;top:58px;right:22px;z-index:40;font:13px system-ui;color:#e2e8f0}#erd-sync button{display:flex;align-items:center;justify-content:center;gap:8px;background:#172131;color:#e2e8f0;border:1px solid #364152;border-radius:9px;padding:9px 15px;font:inherit;cursor:pointer;box-shadow:0 3px 12px #0003}#erd-sync button:hover{background:#263449;border-color:#818cf8}#erd-sync button:focus-visible{outline:2px solid #a5b4fc;outline-offset:3px}#erd-sync button:disabled{cursor:wait;opacity:.8}#erd-sync.busy svg{animation:erd-spin 1s linear infinite}@keyframes erd-spin{to{transform:rotate(360deg)}}#erd-sync-panel{display:none;position:fixed;inset:0;z-index:100001;background:#080f1bc9;place-items:center;font:14px system-ui;color:#e2e8f0}#erd-sync-panel.visible{display:grid}#erd-sync-panel section{width:min(370px,calc(100vw - 64px));padding:28px;background:#111c2e;border:1px solid #334155;border-radius:16px;box-shadow:0 24px 80px #0008}#erd-sync-panel h2{margin:0 0 12px;font-size:18px}#erd-sync-panel p{line-height:1.6;color:#aebbd0;margin:12px 0}#erd-sync-panel progress{width:100%;height:8px;accent-color:#818cf8}#erd-sync-panel button{margin-top:10px;border:1px solid #475569;background:#25324a;color:white;padding:8px 14px;border-radius:7px;cursor:pointer}@media(prefers-reduced-motion:reduce){#erd-sync.busy svg{animation:none}}`;
 document.head.append(style);
 style.textContent +=
-    '#erd-sync{display:flex;gap:6px;align-items:center;flex-wrap:wrap;max-width:calc(100vw - 30px)}#erd-sync select{max-width:230px;min-width:120px;background:#172131;color:#e2e8f0;border:1px solid #364152;border-radius:9px;padding:9px;font:inherit}#erd-sync-source{max-width:130px!important}#erd-open{display:none}#erd-layout-action{background:#312e81!important;border-color:#6366f1!important;color:#eef2ff!important}#erd-info{position:relative;display:flex}#erd-info-button{width:38px;height:38px;padding:0!important;border-radius:999px!important;color:#a5b4fc!important}#erd-info-tooltip{position:absolute;top:calc(100% + 10px);right:0;width:min(420px,calc(100vw - 32px));box-sizing:border-box;padding:14px 15px;border:1px solid #475569;border-radius:12px;background:#0b1425f5;box-shadow:0 18px 48px #0009;opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity .15s ease,transform .15s ease,visibility .15s;pointer-events:none;backdrop-filter:blur(12px)}#erd-info:hover #erd-info-tooltip,#erd-info:focus-within #erd-info-tooltip,#erd-info.open #erd-info-tooltip{opacity:1;visibility:visible;transform:translateY(0);pointer-events:auto}#erd-info-tooltip strong{display:block;margin-bottom:8px;color:#f8fafc;font-size:13px}#erd-info-tooltip small{display:block;max-width:none;padding:4px 0;font-size:12px;line-height:1.45;text-align:left;overflow-wrap:anywhere}#erd-branch-status{color:#fbbf24}#erd-schema-status{color:#86efac}#erd-input-status{color:#a5b4fc}#erd-worktree-status{color:#c4b5fd}#erd-branch-diff{position:fixed;top:62px;left:50%;z-index:99999;transform:translateX(-50%);max-width:min(560px,calc(100vw - 420px));padding:8px 14px;border:1px solid #39ff88;border-radius:999px;background:#07140fe8;color:#dfffea;box-shadow:0 0 18px #39ff8848;font:600 12px system-ui;text-align:center;backdrop-filter:blur(8px)}#erd-branch-diff.muted{border-color:#64748b;color:#cbd5e1;box-shadow:none;background:#111827e8}.local-erd-new-table{outline:4px solid #39ff88!important;outline-offset:5px;box-shadow:0 0 20px #39ff8870!important}.local-erd-new-field{box-shadow:inset 0 0 0 2px #39ff88!important;background:#39ff8824!important}#canvas.local-erd-all-new::after{content:"";position:absolute;inset:52px 22px 22px;z-index:9;border:5px solid #39ff88;border-radius:18px;box-shadow:inset 0 0 24px #39ff8840,0 0 24px #39ff8860;pointer-events:none}@media(max-width:800px){#erd-branch-diff{top:108px;max-width:calc(100vw - 32px)}}';
+    '#erd-sync{display:flex;gap:6px;align-items:center;flex-wrap:wrap;max-width:calc(100vw - 30px)}#erd-sync select{max-width:230px;min-width:120px;background:#172131;color:#e2e8f0;border:1px solid #364152;border-radius:9px;padding:9px;font:inherit}#erd-sync-source{max-width:130px!important}#erd-open{display:none}#erd-layout-action{background:#312e81!important;border-color:#6366f1!important;color:#eef2ff!important}#erd-info{position:relative;display:flex}#erd-info-button{width:38px;height:38px;padding:0!important;border-radius:999px!important;color:#a5b4fc!important}#erd-info-tooltip{position:absolute;top:calc(100% + 10px);right:0;width:min(420px,calc(100vw - 32px));box-sizing:border-box;padding:14px 15px;border:1px solid #475569;border-radius:12px;background:#0b1425f5;box-shadow:0 18px 48px #0009;opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity .15s ease,transform .15s ease,visibility .15s;pointer-events:none;backdrop-filter:blur(12px)}#erd-info:hover #erd-info-tooltip,#erd-info:focus-within #erd-info-tooltip,#erd-info.open #erd-info-tooltip{opacity:1;visibility:visible;transform:translateY(0);pointer-events:auto}#erd-info-tooltip strong{display:block;margin-bottom:8px;color:#f8fafc;font-size:13px}#erd-info-tooltip small{display:block;max-width:none;padding:4px 0;font-size:12px;line-height:1.45;text-align:left;overflow-wrap:anywhere}#erd-branch-status{color:#fbbf24}#erd-schema-status{color:#86efac}#erd-input-status{color:#a5b4fc}#erd-worktree-status{color:#c4b5fd}#erd-branch-diff{position:fixed;top:62px;left:50%;z-index:39;transform:translateX(-50%);max-width:min(560px,calc(100vw - 420px));padding:8px 14px;border:1px solid #39ff88;border-radius:999px;background:#07140fe8;color:#dfffea;box-shadow:0 0 18px #39ff8848;font:600 12px system-ui;text-align:center;backdrop-filter:blur(8px)}#erd-branch-diff.muted{border-color:#64748b;color:#cbd5e1;box-shadow:none;background:#111827e8}.local-erd-new-table{outline:calc(1.5px / var(--layout-share-zoom,1)) solid #4ade80!important;outline-offset:calc(2px / var(--layout-share-zoom,1));box-shadow:none!important}.local-erd-new-field{box-shadow:inset 0 0 0 1px #4ade8080!important;background:#4ade8014!important}#canvas.local-erd-all-new::after{content:"";position:absolute;inset:52px 22px 22px;z-index:9;border:1.5px solid #4ade8080;border-radius:8px;pointer-events:none}@media(max-width:800px){#erd-branch-diff{top:108px;max-width:calc(100vw - 32px)}}';
 const toolbar = document.createElement('div');
 toolbar.id = 'erd-sync';
 const home = location.pathname === '/';
-toolbar.innerHTML = `${home ? '' : '<select id="erd-sync-source" aria-label="Sync 기준"><option value="remote">GitHub 원격</option><option value="local">로컬 Git</option></select>'}<select id="erd-branch" aria-label="열거나 동기화할 GitHub 브랜치" disabled><option>브랜치 불러오는 중…</option></select><select id="erd-database" disabled aria-label="스키마 DB 종류" title="Atlas 설정에서 DB를 감지합니다. 설정이 없으면 기본 PostgreSQL이며 직접 선택할 수 있습니다."><option value="">DB 자동 감지</option>${Object.entries(
+toolbar.innerHTML = `${home ? '' : '<select id="erd-sync-source" aria-label="Sync 기준"><option value="remote">GitHub 원격</option><option value="local">로컬 Git</option></select>'}<select id="erd-branch" aria-label="열거나 동기화할 GitHub 브랜치" disabled><option>브랜치 불러오는 중…</option></select><select id="erd-database" disabled aria-label="스키마 DB 종류" title="저장소 설정을 우선 확인하고 SQL 감지를 보조로 사용합니다. 확실하지 않을 때만 선택을 요청합니다."><option value="">DB 자동 감지</option>${Object.entries(
     databaseEngines
 )
     .map(([value, name]) => `<option value="${value}">${name}</option>`)
@@ -46,6 +47,7 @@ panel.id = 'erd-sync-panel';
 panel.innerHTML =
     '<section role="dialog" aria-modal="true" aria-labelledby="erd-sync-title"><h2 id="erd-sync-title">GitHub 스키마 동기화</h2><p role="status" aria-live="polite"></p><progress max="100" value="0" aria-label="동기화 진행률"></progress><p><small>선택한 브랜치만 갱신합니다.<br>브랜치별 배치·색상·메모를 유지합니다.</small></p><button type="button" hidden>닫기</button></section>';
 (document.querySelector('#sync-controls') ?? document.body).append(toolbar);
+mountDiagnosticsUI(toolbar);
 if (!home) {
     const root = document.querySelector('#root');
     let observedHeader;
@@ -96,8 +98,7 @@ layoutPanel.innerHTML = `<section role="dialog" aria-labelledby="erd-layout-titl
       <div id="erd-layout-full-description" hidden><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect x="5" y="6" width="13" height="27" rx="3"/><rect x="23" y="13" width="12" height="20" rx="3"/><path d="M8 13h7M8 19h7M8 25h7M26 20h6M26 26h6"/></svg><h3>레포의 작업 데이터를 한 번에</h3><p>모든 테이블의 배치·색상과 Area·메모를 포함합니다.<br>테이블 구조와 컬럼·관계는 포함하지 않습니다.</p></div>
     </div>
     <div id="erd-layout-import-panel" role="tabpanel" aria-labelledby="erd-layout-tab-import" hidden>
-      <input id="erd-layout-file" type="file" accept=".json,application/json" hidden>
-      <button id="erd-layout-import" type="button" class="erd-layout-file-zone"><svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M14 18V4m-5 5 5-5 5 5M5 18v5h18v-5"/></svg><strong>JSON 파일 선택</strong><span>공유받은 배치 파일을 선택하세요 · 최대 5 MB</span></button>
+      <label id="erd-layout-import" class="erd-layout-file-zone"><input id="erd-layout-file" type="file" accept=".json,application/json" aria-labelledby="erd-layout-file-title" aria-describedby="erd-layout-file-help"><svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M14 18V4m-5 5 5-5 5 5M5 18v5h18v-5"/></svg><strong id="erd-layout-file-title">JSON 파일 선택</strong><span id="erd-layout-file-help">파일을 선택하거나 여기에 끌어다 놓으세요 · 최대 5 MB</span></label>
       <div id="erd-layout-import-preview" hidden><div class="erd-layout-file-name"><strong id="erd-layout-file-name"></strong><span id="erd-layout-import-kind"></span></div><dl class="erd-layout-import-stats"><div><dt>파일의 테이블</dt><dd id="erd-layout-count-total">0</dd></div><div><dt>적용 가능</dt><dd id="erd-layout-count-matched">0</dd></div><div><dt>건너뜀</dt><dd id="erd-layout-count-skipped">0</dd></div></dl><p id="erd-layout-import-help"></p></div>
     </div>
     <div class="erd-layout-status-line"><p id="erd-layout-status" role="status" aria-live="polite" hidden></p><button id="erd-layout-retry" type="button" hidden>다시 불러오기</button></div>
@@ -195,8 +196,8 @@ style.textContent += `#erd-layout-panel{display:none;position:fixed;top:58px;rig
 #erd-layout-panel button.primary:hover:not(:disabled){background:#b4a9ff}
 #erd-layout-panel button.primary:disabled{background:#343343;border-color:#464254;color:#a5a0b7;opacity:1;box-shadow:none}
 #erd-layout-panel .text-button{padding:8px 0;color:#979fb2;font-size:12px}
-#erd-layout-panel .erd-layout-file-zone{width:100%;display:flex;flex-direction:column;align-items:center;gap:9px;padding:32px 20px;border:1px dashed #4b5264;border-radius:10px;background:#131620}
-.erd-layout-file-zone svg{height:28px;width:28px;stroke:#b2a6fc;stroke-width:1.4;margin-bottom:5px}
+#erd-layout-panel .erd-layout-file-zone{position:relative;box-sizing:border-box;cursor:pointer;width:100%;display:flex;flex-direction:column;align-items:center;gap:9px;padding:32px 20px;border:1px dashed #4b5264;border-radius:10px;background:#131620}
+#erd-layout-panel .erd-layout-file-zone:focus-within{outline:2px solid var(--layout-accent);outline-offset:2px}#erd-layout-panel .erd-layout-file-zone[aria-disabled=true] input{pointer-events:none}#erd-layout-panel .erd-layout-file-zone[aria-disabled=true]{opacity:.4;cursor:wait}#erd-layout-panel .erd-layout-file-zone input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:inherit}#erd-layout-panel .erd-layout-file-zone.drag-over{border-color:var(--layout-accent);background:#a69aff10}.erd-layout-file-zone svg{height:28px;width:28px;stroke:#b2a6fc;stroke-width:1.4;margin-bottom:5px}
 .erd-layout-file-zone strong{font-size:13px;font-weight:600}
 .erd-layout-file-zone span{font-size:11px;color:var(--layout-muted)}
 .erd-layout-file-name{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:18px 0 10px;font-size:12px}
@@ -290,10 +291,28 @@ const syncButton = toolbar.querySelector('#erd-sync-action'),
 const select = toolbar.querySelector('#erd-branch');
 const databaseSelect = toolbar.querySelector('#erd-database');
 const databasePreferences = new Map();
+const databaseChecks = new Map();
 const databasePreferenceKey = () =>
-    `keeperd-database:${repositoryUrl}:${localId}`;
+    `keeperd-database:${repositoryUrl}:${localId}:${select.value}`;
+const databaseCheckKey = () => `${databasePreferenceKey()}:${select.value}`;
+const databaseState = document.createElement('small');
+databaseState.id = 'erd-database-state';
+databaseState.setAttribute('role', 'status');
+const databaseControl = document.createElement('div');
+databaseControl.id = 'erd-database-control';
+databaseSelect.before(databaseControl);
+databaseControl.append(databaseSelect, databaseState);
+databaseSelect.setAttribute('aria-describedby', databaseState.id);
+style.textContent +=
+    '#erd-input-choice[hidden]{display:none}#erd-database-control{display:flex;flex-direction:column;gap:3px;max-width:190px}#erd-database-state{font:10px/1.3 system-ui;color:#a5b4c8;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#erd-database-state[data-warning=true]{color:#fbbf24}';
 databaseSelect.onchange = () => {
     databasePreferences.set(databasePreferenceKey(), databaseSelect.value);
+    if (
+        !databaseSelect.value &&
+        databaseChecks.get(databaseCheckKey())?.status !== 'detected'
+    )
+        databaseChecks.delete(databaseCheckKey());
+    refreshActions();
 };
 const sourceBasis = toolbar.querySelector('#erd-sync-source');
 const layoutButton = toolbar.querySelector('#erd-layout-action');
@@ -301,6 +320,14 @@ const refresh = toolbar.querySelector('#erd-branch-refresh');
 const branchStatus = toolbar.querySelector('#erd-branch-status');
 const schemaStatus = toolbar.querySelector('#erd-schema-status');
 const inputStatus = toolbar.querySelector('#erd-input-status');
+const inputChoice = document.createElement('button');
+inputChoice.id = 'erd-input-choice';
+inputChoice.type = 'button';
+inputChoice.textContent = '입력 방식 변경';
+inputChoice.hidden = true;
+inputChoice.onclick = () => synchronize(false, 'choose');
+inputStatus.after(inputChoice);
+
 const selectionSummary = document.createElement('small');
 const selectionTooltip = toolbar.querySelector('#erd-info-tooltip');
 selectionSummary.id = 'erd-selection-summary';
@@ -472,10 +499,11 @@ function layoutBusy(value) {
     for (const control of [...layoutScopeInputs, ...layoutTabs])
         control.disabled = value;
     layoutIsBusy = value;
+    layoutFile.disabled = value;
+    layoutImport.setAttribute('aria-disabled', String(value));
     layoutPicker.setBusy(value);
     for (const button of [
         layoutExport,
-        layoutImport,
         layoutApply,
         layoutRestore,
         layoutClose,
@@ -785,13 +813,12 @@ if (layoutButton) {
             layoutBusy(false);
         }
     };
-    layoutImport.onclick = () => layoutFile.click();
-    layoutFile.onchange = async () => {
+    const importLayoutFile = async (file) => {
+        if (!file || !currentLayoutSource || layoutIsBusy) return;
+        const restoreInputFocus = document.activeElement === layoutFile;
         pendingLayoutPackage = undefined;
         layoutApply.hidden = true;
         layoutPreview.hidden = true;
-        const file = layoutFile.files?.[0];
-        if (!file || !currentLayoutSource) return;
         if (file.size > 5 * 1024 * 1024) {
             setLayoutStatus(
                 '작업 데이터 JSON은 5 MB 이하여야 합니다.',
@@ -802,7 +829,15 @@ if (layoutButton) {
         layoutBusy(true);
         setLayoutStatus('JSON 호환성을 확인하는 중…');
         try {
-            const layoutPackage = parseLayoutPackage(await file.text());
+            let text;
+            try {
+                text = await file.text();
+            } catch {
+                throw new Error(
+                    '파일을 읽을 수 없습니다. 다운로드한 JSON 파일을 다시 선택하세요.'
+                );
+            }
+            const layoutPackage = parseLayoutPackage(text);
             const compatibility = checkLayoutCompatibility(
                 layoutPackage,
                 currentLayoutSource
@@ -852,8 +887,67 @@ if (layoutButton) {
             );
         } finally {
             layoutBusy(false);
+            if (
+                restoreInputFocus &&
+                document.activeElement === document.body &&
+                layoutPanel.classList.contains('visible')
+            )
+                layoutFile.focus();
         }
     };
+    // The visible zone is a real file input, activated directly by the user.
+    // Clearing only its selection permits retrying the same file; cancellation
+    // leaves the already prepared package and its preview intact.
+    layoutFile.onclick = () => {
+        layoutFile.value = '';
+    };
+    layoutFile.onchange = () => importLayoutFile(layoutFile.files?.[0]);
+    layoutImport.ondragover = (event) => {
+        if (!Array.from(event.dataTransfer?.types ?? []).includes('Files'))
+            return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = layoutIsBusy ? 'none' : 'copy';
+        if (!layoutIsBusy) layoutImport.classList.add('drag-over');
+    };
+    layoutImport.ondragleave = () => layoutImport.classList.remove('drag-over');
+    layoutImport.ondrop = (event) => {
+        event.preventDefault();
+        layoutImport.classList.remove('drag-over');
+        if (layoutIsBusy) return;
+        const files = event.dataTransfer?.files;
+        if (files?.length !== 1) {
+            pendingLayoutPackage = undefined;
+            layoutApply.hidden = true;
+            layoutPreview.hidden = true;
+            setLayoutStatus('JSON 파일을 한 개만 선택하세요.', 'error');
+            return;
+        }
+        void importLayoutFile(files[0]);
+    };
+    const sharingFileDrag = (event) =>
+        layoutPanel.classList.contains('visible') &&
+        Array.from(event.dataTransfer?.types ?? []).includes('Files');
+    window.addEventListener(
+        'dragover',
+        (event) => {
+            if (!sharingFileDrag(event)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect =
+                !layoutIsBusy && layoutImport.contains(event.target)
+                    ? 'copy'
+                    : 'none';
+        },
+        true
+    );
+    window.addEventListener(
+        'drop',
+        (event) => {
+            if (!sharingFileDrag(event)) return;
+            event.preventDefault();
+            if (!layoutImport.contains(event.target)) event.stopPropagation();
+        },
+        true
+    );
     layoutApply.onclick = async () => {
         if (!pendingLayoutPackage || !currentLayoutSource) return;
         layoutBusy(true);
@@ -1098,6 +1192,75 @@ function updateSchemaComparison() {
     const difference = summarizeSchemaDifference(remote.diagram, local.diagram);
     schemaStatus.textContent = `GitHub ${baselineBranch} 대비 스키마 · 테이블 +${difference.tables.added}/-${difference.tables.removed} · 컬럼 +${difference.fields.added}/-${difference.fields.removed}/변경 ${difference.fields.changed} · 관계 +${difference.relationships.added}/-${difference.relationships.removed}`;
 }
+function selectedDatabaseRequest() {
+    return databasePreferences.has(databasePreferenceKey())
+        ? databasePreferences.get(databasePreferenceKey()) || undefined
+        : selectedSnapshot()?.databaseSelection;
+}
+function updateDatabaseSelection(snapshot) {
+    const check = databaseChecks.get(databaseCheckKey());
+    const detection = check ?? snapshot?.schemaSource?.databaseDetection;
+    const valid = (engine) => Object.hasOwn(databaseEngines, engine ?? '');
+    const detected =
+        detection?.status === 'detected' && detection.engines?.length === 1
+            ? detection.engines[0]
+            : undefined;
+    const saved =
+        snapshot?.schemaSource?.databaseType ?? snapshot?.diagram?.databaseType;
+    const requested = selectedDatabaseRequest();
+    const pendingDetection =
+        databasePreferences.get(databasePreferenceKey()) === '' && !check;
+    // Display the resolved engine without turning an automatic result into a
+    // manual override in the next Sync request.
+    const engine = requested || detected || (check ? '' : saved);
+    databaseSelect.value = valid(engine) ? engine : '';
+    databaseSelect.options[0].textContent = valid(engine)
+        ? '다음 Sync에서 자동 감지'
+        : 'DB 종류 선택';
+    const expected =
+        detected ??
+        (!check &&
+        !snapshot?.databaseSelection &&
+        snapshot?.schemaSource?.databaseType &&
+        !detection
+            ? saved
+            : undefined);
+    const mismatch = requested && expected && requested !== expected;
+    const reason = mismatch
+        ? `감지: ${databaseEngines[expected]} · 선택 불일치`
+        : requested
+          ? '수동 선택'
+          : pendingDetection
+            ? valid(engine)
+                ? '이전 결과 · Sync 시 재감지'
+                : 'Sync 시 자동 감지'
+            : valid(detected)
+              ? '자동 감지'
+              : valid(engine)
+                ? '최근 Sync 결과'
+                : detection?.status === 'ambiguous'
+                  ? '감지 불확실 · 선택 필요'
+                  : check
+                    ? '감지 불가 · DB 선택'
+                    : 'Sync 시 감지 · 불확실하면 선택';
+    const evidence = (detection?.evidence ?? [])
+        .map((item) => item.path)
+        .filter(Boolean)
+        .join(', ');
+    databaseState.textContent = loaded ? reason : '저장소·브랜치 선택 후 확인';
+    databaseState.dataset.warning = String(Boolean(mismatch));
+    databaseSelect.title = [
+        valid(engine) ? databaseEngines[engine] : 'DB 종류 미확인',
+        reason,
+        evidence || snapshot?.schemaSource?.path,
+        pendingDetection
+            ? `${valid(engine) ? '표시된 DB는 이전 Sync 결과입니다. ' : ''}오른쪽 Sync 버튼을 누르면 최신 입력에서 다시 감지합니다. 감지하지 못하면 이 목록에서 DB를 선택하세요.`
+            : 'Sync 시 최신 스키마로 다시 확인합니다.',
+    ]
+        .filter(Boolean)
+        .join(' · ');
+    databaseState.title = databaseSelect.title;
+}
 function refreshActions() {
     updateSyncAction();
     updateSchemaComparison();
@@ -1111,13 +1274,14 @@ function refreshActions() {
     syncButton.disabled = active || !loaded || Boolean(schemaBlocked);
     databaseSelect.disabled = active || !loaded;
     const snapshot = loaded ? selectedSnapshot() : undefined;
-    if (!databasePreferences.has(databasePreferenceKey()))
-        databaseSelect.value = snapshot?.databaseSelection ?? '';
+    updateDatabaseSelection(snapshot);
     inputStatus.hidden = !snapshot?.schemaSource && !schemaBlocked;
+    inputChoice.hidden = !snapshot?.schemaSource;
+    inputChoice.disabled = active || !loaded;
     inputStatus.textContent = schemaBlocked
         ? schemaBlocked
         : snapshot?.schemaSource
-          ? `스키마 입력 · ${snapshot.schemaSource.label} · ${snapshot.schemaSource.path} · ${snapshot.schemaSource.files}개 · ${databaseEngines[snapshot.diagram?.databaseType] ?? 'PostgreSQL'}`
+          ? `스키마 입력 · ${snapshot.schemaSource.label}${snapshot.schemaSource.runner === 'atlas' ? ` · ${snapshot.schemaSource.mode === 'versioned' ? '버전형 기준' : '선언형 기준'} · 공식 Atlas` : snapshot.schemaSource.runner === 'flyway' ? ' · 공식 Flyway' : ''} · ${snapshot.schemaSource.path} · ${snapshot.schemaSource.files}개 · ${databaseEngines[snapshot.diagram?.databaseType] ?? 'DB 미확인'}`
           : '';
     if (!openButton) return;
     openButton.disabled = active || !loaded;
@@ -1229,6 +1393,7 @@ select.onchange = () => {
 };
 function busy() {
     panel.querySelector('#erd-schema-choices')?.remove();
+    panel.querySelector('#erd-database-choices')?.remove();
     progress.hidden = false;
     active = true;
     window.dispatchEvent(new CustomEvent('local-erd-busy', { detail: true }));
@@ -1289,7 +1454,7 @@ function chooseSchemaInput(job) {
         const option = document.createElement('option');
         option.value = candidate.id;
         option.disabled = Boolean(candidate.problem);
-        option.textContent = `${candidate.path} · ${candidate.evidence} · ${candidate.files}개${candidate.problem ? ' (확인 필요)' : ''}`;
+        option.textContent = `${candidate.label} · ${candidate.path} · ${candidate.evidence} · ${candidate.files}개${candidate.problem ? ' (확인 필요)' : ''}`;
         input.append(option);
     }
     const detail = document.createElement('p');
@@ -1321,6 +1486,78 @@ function chooseSchemaInput(job) {
     close.before(choices);
     input.focus();
 }
+function chooseDatabase(job) {
+    databaseChecks.set(
+        databaseCheckKey(),
+        job.databaseDetection ?? {
+            status: 'unknown',
+            engines: [],
+            evidence: [],
+        }
+    );
+    if (job.code === 'DATABASE_TYPE_MISMATCH')
+        databasePreferences.set(databasePreferenceKey(), '');
+    refreshActions();
+    fail(job.message);
+    label.textContent = 'DB 선택';
+    progress.hidden = true;
+    panel.querySelector('#erd-schema-choices')?.remove();
+    panel.querySelector('#erd-database-choices')?.remove();
+    const choices = document.createElement('div');
+    choices.id = 'erd-database-choices';
+    const caption = document.createElement('label');
+    caption.htmlFor = 'erd-database-choice';
+    caption.textContent = '사용할 스키마 DB 종류';
+    const input = databaseSelect.cloneNode(true);
+    input.id = 'erd-database-choice';
+    input.style.cssText =
+        'display:block;width:100%;margin-top:8px;padding:10px;background:#172131;color:#e2e8f0;border:1px solid #475569;border-radius:7px';
+    input.disabled = false;
+    const detected =
+        job.databaseDetection?.status === 'detected' &&
+        job.databaseDetection.engines?.length === 1
+            ? job.databaseDetection.engines[0]
+            : undefined;
+    input.value = detected ?? '';
+    input.options[0].textContent = 'DB 종류를 선택하세요';
+    if (detected)
+        for (const option of input.options)
+            option.disabled = option.value !== detected;
+    const detail = document.createElement('p');
+    detail.style.overflowWrap = 'anywhere';
+    detail.textContent =
+        (job.databaseDetection?.evidence ?? [])
+            .map(
+                (item) =>
+                    `${item.path}: ${
+                        item.engines
+                            .map((engine) => databaseEngines[engine])
+                            .filter(Boolean)
+                            .join(', ') || '정적 DB 종류 확인 불가'
+                    }`
+            )
+            .join(' · ') ||
+        '설정에 DB 종류가 없거나 동적 설정입니다. 선택한 값은 다음 Sync에도 재사용합니다.';
+    const apply = document.createElement('button');
+    apply.id = 'erd-database-apply';
+    apply.textContent = '이 DB로 Sync';
+    apply.disabled = !input.value;
+    input.onchange = () => {
+        apply.disabled = !input.value;
+    };
+    apply.onclick = () => {
+        databaseSelect.value = input.value;
+        databasePreferences.set(
+            databasePreferenceKey(),
+            detected ? '' : input.value
+        );
+        refreshActions();
+        synchronize(false, job.schemaSelection);
+    };
+    choices.append(caption, input, detail, apply);
+    close.before(choices);
+    input.focus();
+}
 async function track(job) {
     message.textContent = job.message;
     progress.value = job.progress;
@@ -1345,6 +1582,14 @@ async function track(job) {
     if (job.code === 'SCHEMA_SELECTION_STALE') {
         fail(job.message);
         await synchronize(false, 'auto');
+        return;
+    }
+    if (
+        ['DATABASE_SELECTION_REQUIRED', 'DATABASE_TYPE_MISMATCH'].includes(
+            job.code
+        )
+    ) {
+        chooseDatabase(job);
         return;
     }
     if (job.status === 'error') {
@@ -1389,7 +1634,7 @@ async function synchronize(
     await new Promise((resolve) => setTimeout(resolve, 1000));
     try {
         const r = await fetch(
-            `/api/sync?branch=${encodeURIComponent(select.value)}&repository=${encodeURIComponent(repositoryUrl)}${databaseSelect.value ? `&database=${encodeURIComponent(databaseSelect.value)}` : ''}${localId ? `&local=${encodeURIComponent(localId)}&mode=commit` : ''}${schemaSelection ? `&schema-source=${encodeURIComponent(schemaSelection)}` : ''}`,
+            `/api/sync?branch=${encodeURIComponent(select.value)}&repository=${encodeURIComponent(repositoryUrl)}${selectedDatabaseRequest() ? `&database=${encodeURIComponent(selectedDatabaseRequest())}` : ''}${localId ? `&local=${encodeURIComponent(localId)}&mode=commit` : ''}${schemaSelection ? `&schema-source=${encodeURIComponent(schemaSelection)}` : ''}`,
             {
                 method: 'POST',
                 headers: { 'X-Local-ERD': 'sync' },

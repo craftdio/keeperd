@@ -8,6 +8,7 @@ export function githubFailure(error) {
         return {
             status: 503,
             code: 'CLI_MISSING',
+            diagnosticCode: 'GITHUB_CLI_MISSING',
             error: 'GitHub CLI(gh)가 설치되어 있지 않습니다. 설치 후 터미널에서 로그인하세요.',
         };
     const detail = `${error?.stderr ?? ''} ${error?.message ?? ''}`;
@@ -19,11 +20,21 @@ export function githubFailure(error) {
         return {
             status: 401,
             code: 'AUTH_REQUIRED',
+            diagnosticCode: /HTTP\s+401|authentication token.*invalid/i.test(
+                detail
+            )
+                ? 'GITHUB_AUTH_REJECTED'
+                : 'GITHUB_AUTH_REQUIRED',
             error: 'GitHub 로그인이 없거나 인증이 만료됐습니다. 서버를 실행한 컴퓨터의 터미널에서 로그인하세요.',
         };
     return {
         status: 502,
         code: 'GITHUB_UNAVAILABLE',
+        diagnosticCode: /HTTP\s+403/i.test(detail)
+            ? 'GITHUB_PERMISSION_DENIED'
+            : /HTTP\s+404/i.test(detail)
+              ? 'GITHUB_RESOURCE_NOT_FOUND'
+              : 'GITHUB_NETWORK_FAILED',
         error: 'GitHub에 연결하지 못했습니다. 네트워크와 저장소 접근 권한을 확인하고 다시 시도하세요.',
     };
 }

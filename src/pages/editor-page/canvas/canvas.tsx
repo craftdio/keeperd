@@ -1,3 +1,4 @@
+import { BusinessRoutingProvider } from './business-routing-provider';
 import { settledNodeChanges } from '@/lib/settled-node-changes';
 import { preserveInteraction } from '@/lib/preserve-interaction';
 import React, {
@@ -1688,7 +1689,7 @@ export const Canvas: React.FC<CanvasProps> = ({ initialTables }) => {
 
         container.style.setProperty(
             '--layout-share-zoom',
-            String(Math.max(zoom, 0.1))
+            String(Math.max(zoom, 0.01))
         );
         const next = getTableLevelOfDetail(zoom);
         if (tableLODRef.current !== next) {
@@ -1869,216 +1870,248 @@ export const Canvas: React.FC<CanvasProps> = ({ initialTables }) => {
     );
 
     return (
-        <CanvasContextMenu>
-            <div
-                className="relative flex h-full"
-                id="canvas"
-                ref={containerRef}
-                data-table-lod={tableLOD}
-                onMouseMove={handleMouseMove}
-                onPointerDownCapture={layoutShareSelection.capturePointerDown}
-                onKeyDownCapture={layoutShareSelection.captureKeyDown}
-            >
-                <TableLODContext.Provider value={tableLOD}>
-                    <ReactFlow
-                        onlyRenderVisibleElements
-                        colorMode={effectiveTheme}
-                        className={cn('nodes-animated', {
-                            'canvas-cursor-multi-select': shiftPressed,
-                            'canvas-cursor-default': !shiftPressed,
-                            'layout-share-mode': layoutShareSelection.active,
-                            'layout-share-has-targets':
-                                layoutShareSelection.hasTargets,
-                        })}
-                        nodes={displayedNodes}
-                        onNodeClick={layoutShareSelection.onNodeClick}
-                        edges={edgesWithFloating}
-                        onNodesChange={onNodesChangeHandler}
-                        onEdgesChange={onEdgesChangeHandler}
-                        maxZoom={5}
-                        minZoom={0.1}
-                        onMove={(_, viewport) =>
-                            updateTableLevelOfDetail(viewport.zoom)
-                        }
-                        onMoveEnd={measureCanvasViewport}
-                        onConnect={onConnectHandler}
-                        proOptions={{
-                            hideAttribution: true,
-                        }}
-                        fitView={false}
-                        nodeTypes={nodeTypes}
-                        edgeTypes={edgeTypes}
-                        defaultEdgeOptions={{
-                            animated: false,
-                            type: 'relationship-edge',
-                        }}
-                        panOnScroll={scrollAction === 'pan'}
-                        snapToGrid={shiftPressed || snapToGridEnabled}
-                        snapGrid={[20, 20]}
-                        selectionMode={SelectionMode.Full}
-                        onPaneClick={onPaneClickHandler}
-                        connectionLineComponent={ConnectionLine}
-                        deleteKeyCode={['Backspace', 'Delete']}
-                        multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
-                    >
-                        <Controls
-                            position="top-left"
-                            showZoom={false}
-                            showFitView={false}
-                            showInteractive={false}
-                            className="!shadow-none"
+        <BusinessRoutingProvider>
+            <CanvasContextMenu>
+                <div
+                    className="relative flex h-full"
+                    id="canvas"
+                    ref={containerRef}
+                    data-table-lod={tableLOD}
+                    onMouseMove={handleMouseMove}
+                    onPointerDownCapture={
+                        layoutShareSelection.capturePointerDown
+                    }
+                    onKeyDownCapture={layoutShareSelection.captureKeyDown}
+                >
+                    <TableLODContext.Provider value={tableLOD}>
+                        <ReactFlow
+                            onlyRenderVisibleElements
+                            colorMode={effectiveTheme}
+                            className={cn('nodes-animated', {
+                                'canvas-cursor-multi-select': shiftPressed,
+                                'canvas-cursor-default': !shiftPressed,
+                                'layout-share-mode':
+                                    layoutShareSelection.active,
+                                'layout-share-has-targets':
+                                    layoutShareSelection.hasTargets,
+                            })}
+                            nodes={displayedNodes}
+                            onNodeClick={layoutShareSelection.onNodeClick}
+                            edges={edgesWithFloating}
+                            onNodesChange={onNodesChangeHandler}
+                            onEdgesChange={onEdgesChangeHandler}
+                            maxZoom={5}
+                            minZoom={0.01}
+                            onMove={(_, viewport) =>
+                                updateTableLevelOfDetail(viewport.zoom)
+                            }
+                            onMoveEnd={measureCanvasViewport}
+                            onConnect={onConnectHandler}
+                            proOptions={{
+                                hideAttribution: true,
+                            }}
+                            fitView={false}
+                            nodeTypes={nodeTypes}
+                            edgeTypes={edgeTypes}
+                            defaultEdgeOptions={{
+                                animated: false,
+                                type: 'relationship-edge',
+                            }}
+                            panOnScroll={scrollAction === 'pan'}
+                            snapToGrid={shiftPressed || snapToGridEnabled}
+                            snapGrid={[20, 20]}
+                            selectionMode={SelectionMode.Full}
+                            onPaneClick={onPaneClickHandler}
+                            connectionLineComponent={ConnectionLine}
+                            deleteKeyCode={['Backspace', 'Delete']}
+                            multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
                         >
-                            <div className="flex flex-col items-center gap-2 md:flex-row">
-                                {!readonly ? (
-                                    <>
-                                        <Tooltip>
-                                            <TooltipTrigger asChild>
-                                                <span>
-                                                    <Button
-                                                        variant="secondary"
-                                                        className={cn(
-                                                            'size-8 p-1 shadow-none',
-                                                            snapToGridEnabled ||
-                                                                shiftPressed
-                                                                ? 'bg-pink-600 text-white hover:bg-pink-500 dark:hover:bg-pink-700 hover:text-white'
-                                                                : ''
-                                                        )}
-                                                        onClick={() =>
-                                                            setSnapToGridEnabled(
-                                                                (prev) => !prev
-                                                            )
-                                                        }
-                                                    >
-                                                        <Magnet className="size-4" />
-                                                    </Button>
-                                                </span>
-                                            </TooltipTrigger>
-                                            <TooltipContent>
-                                                {t('snap_to_grid_tooltip', {
-                                                    key:
-                                                        operatingSystem ===
-                                                        'mac'
-                                                            ? '⇧'
-                                                            : 'Shift',
-                                                })}
-                                            </TooltipContent>
-                                        </Tooltip>
-                                        {highlightedCustomType ? (
+                            <Controls
+                                position="top-left"
+                                showZoom={false}
+                                showFitView={false}
+                                showInteractive={false}
+                                className="!shadow-none"
+                            >
+                                <div className="flex flex-col items-center gap-2 md:flex-row">
+                                    {!readonly ? (
+                                        <>
                                             <Tooltip>
                                                 <TooltipTrigger asChild>
                                                     <span>
                                                         <Button
                                                             variant="secondary"
-                                                            className="size-8 border border-yellow-400 bg-yellow-200 p-1 shadow-none hover:bg-yellow-300 dark:border-yellow-700 dark:bg-yellow-800 dark:hover:bg-yellow-700"
+                                                            className={cn(
+                                                                'size-8 p-1 shadow-none',
+                                                                snapToGridEnabled ||
+                                                                    shiftPressed
+                                                                    ? 'bg-pink-600 text-white hover:bg-pink-500 dark:hover:bg-pink-700 hover:text-white'
+                                                                    : ''
+                                                            )}
                                                             onClick={() =>
-                                                                highlightCustomTypeId(
-                                                                    undefined
+                                                                setSnapToGridEnabled(
+                                                                    (prev) =>
+                                                                        !prev
                                                                 )
                                                             }
                                                         >
-                                                            <Highlighter className="size-4" />
+                                                            <Magnet className="size-4" />
                                                         </Button>
                                                     </span>
                                                 </TooltipTrigger>
                                                 <TooltipContent>
-                                                    {t(
-                                                        'toolbar.custom_type_highlight_tooltip',
-                                                        {
-                                                            typeName:
-                                                                highlightedCustomType.name,
-                                                        }
-                                                    )}
+                                                    {t('snap_to_grid_tooltip', {
+                                                        key:
+                                                            operatingSystem ===
+                                                            'mac'
+                                                                ? '⇧'
+                                                                : 'Shift',
+                                                    })}
                                                 </TooltipContent>
                                             </Tooltip>
-                                        ) : null}
-                                    </>
-                                ) : null}
+                                            {highlightedCustomType ? (
+                                                <Tooltip>
+                                                    <TooltipTrigger asChild>
+                                                        <span>
+                                                            <Button
+                                                                variant="secondary"
+                                                                className="size-8 border border-yellow-400 bg-yellow-200 p-1 shadow-none hover:bg-yellow-300 dark:border-yellow-700 dark:bg-yellow-800 dark:hover:bg-yellow-700"
+                                                                onClick={() =>
+                                                                    highlightCustomTypeId(
+                                                                        undefined
+                                                                    )
+                                                                }
+                                                            >
+                                                                <Highlighter className="size-4" />
+                                                            </Button>
+                                                        </span>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent>
+                                                        {t(
+                                                            'toolbar.custom_type_highlight_tooltip',
+                                                            {
+                                                                typeName:
+                                                                    highlightedCustomType.name,
+                                                            }
+                                                        )}
+                                                    </TooltipContent>
+                                                </Tooltip>
+                                            ) : null}
+                                        </>
+                                    ) : null}
 
-                                <div
-                                    className={`transition-opacity duration-300 ease-in-out ${
-                                        hasOverlappingTables
-                                            ? 'opacity-100'
-                                            : 'opacity-0'
-                                    }`}
-                                >
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <span>
-                                                <Button
-                                                    variant="default"
-                                                    className="size-8 p-1 shadow-none"
-                                                    onClick={
-                                                        pulseOverlappingTables
-                                                    }
-                                                >
-                                                    <AlertTriangle className="size-4 text-white" />
-                                                </Button>
-                                            </span>
-                                        </TooltipTrigger>
-                                        <TooltipContent>
-                                            {t(
-                                                'toolbar.highlight_overlapping_tables'
-                                            )}
-                                        </TooltipContent>
-                                    </Tooltip>
+                                    <div
+                                        className={`transition-opacity duration-300 ease-in-out ${
+                                            hasOverlappingTables
+                                                ? 'opacity-100'
+                                                : 'opacity-0'
+                                        }`}
+                                    >
+                                        <Tooltip>
+                                            <TooltipTrigger asChild>
+                                                <span>
+                                                    <Button
+                                                        variant="default"
+                                                        className="size-8 p-1 shadow-none"
+                                                        onClick={
+                                                            pulseOverlappingTables
+                                                        }
+                                                    >
+                                                        <AlertTriangle className="size-4 text-white" />
+                                                    </Button>
+                                                </span>
+                                            </TooltipTrigger>
+                                            <TooltipContent>
+                                                {t(
+                                                    'toolbar.highlight_overlapping_tables'
+                                                )}
+                                            </TooltipContent>
+                                        </Tooltip>
+                                    </div>
                                 </div>
-                            </div>
-                        </Controls>
-                        {isLoadingDOM ? (
-                            <Controls
-                                position="top-center"
-                                orientation="horizontal"
-                                showZoom={false}
-                                showFitView={false}
-                                showInteractive={false}
-                                className="!shadow-none"
-                            >
-                                <Badge
-                                    variant="default"
-                                    className="bg-pink-600 text-white"
-                                >
-                                    {t('loading_diagram')}
-                                </Badge>
                             </Controls>
-                        ) : null}
-
-                        {!readonly &&
-                        !layoutShareSelection.active &&
-                        selectedColorTableIds.length > 0 ? (
-                            <ViewportCenteredControls
-                                desktop={isDesktop}
-                                position="bottom-center"
-                                orientation="horizontal"
-                                showZoom={false}
-                                showFitView={false}
-                                showInteractive={false}
-                                className="!shadow-none"
-                                style={{ bottom: isDesktop ? '70px' : '20px' }}
-                            >
-                                <SelectedTableColors
-                                    selectedTableIds={selectedColorTableIds}
-                                />
-                            </ViewportCenteredControls>
-                        ) : null}
-
-                        {!isDesktop && !readonly ? (
-                            <Controls
-                                position="bottom-left"
-                                orientation="horizontal"
-                                showZoom={false}
-                                showFitView={false}
-                                showInteractive={false}
-                                className="!shadow-none"
-                            >
-                                <Button
-                                    className="size-11 bg-pink-600 p-2 hover:bg-pink-500"
-                                    onClick={showSidePanel}
+                            {isLoadingDOM ? (
+                                <Controls
+                                    position="top-center"
+                                    orientation="horizontal"
+                                    showZoom={false}
+                                    showFitView={false}
+                                    showInteractive={false}
+                                    className="!shadow-none"
                                 >
-                                    <Pencil />
-                                </Button>
-                            </Controls>
-                        ) : null}
-                        {isLostInCanvas ? (
+                                    <Badge
+                                        variant="default"
+                                        className="bg-pink-600 text-white"
+                                    >
+                                        {t('loading_diagram')}
+                                    </Badge>
+                                </Controls>
+                            ) : null}
+
+                            {!readonly &&
+                            !layoutShareSelection.active &&
+                            selectedColorTableIds.length > 0 ? (
+                                <ViewportCenteredControls
+                                    desktop={isDesktop}
+                                    position="bottom-center"
+                                    orientation="horizontal"
+                                    showZoom={false}
+                                    showFitView={false}
+                                    showInteractive={false}
+                                    className="!shadow-none"
+                                    style={{
+                                        bottom: isDesktop ? '70px' : '20px',
+                                    }}
+                                >
+                                    <SelectedTableColors
+                                        selectedTableIds={selectedColorTableIds}
+                                    />
+                                </ViewportCenteredControls>
+                            ) : null}
+
+                            {!isDesktop && !readonly ? (
+                                <Controls
+                                    position="bottom-left"
+                                    orientation="horizontal"
+                                    showZoom={false}
+                                    showFitView={false}
+                                    showInteractive={false}
+                                    className="!shadow-none"
+                                >
+                                    <Button
+                                        className="size-11 bg-pink-600 p-2 hover:bg-pink-500"
+                                        onClick={showSidePanel}
+                                    >
+                                        <Pencil />
+                                    </Button>
+                                </Controls>
+                            ) : null}
+                            {isLostInCanvas ? (
+                                <ViewportCenteredControls
+                                    desktop={isDesktop}
+                                    position={
+                                        isDesktop
+                                            ? 'bottom-center'
+                                            : 'top-center'
+                                    }
+                                    orientation="horizontal"
+                                    showZoom={false}
+                                    showFitView={false}
+                                    showInteractive={false}
+                                    className="!shadow-none"
+                                    style={{
+                                        [isDesktop ? 'bottom' : 'top']:
+                                            isDesktop
+                                                ? selectedColorTableIds.length >
+                                                      0 && !readonly
+                                                    ? '130px'
+                                                    : '70px'
+                                                : '70px',
+                                    }}
+                                >
+                                    <ShowAllButton />
+                                </ViewportCenteredControls>
+                            ) : null}
                             <ViewportCenteredControls
                                 desktop={isDesktop}
                                 position={
@@ -2089,71 +2122,50 @@ export const Canvas: React.FC<CanvasProps> = ({ initialTables }) => {
                                 showFitView={false}
                                 showInteractive={false}
                                 className="!shadow-none"
-                                style={{
-                                    [isDesktop ? 'bottom' : 'top']: isDesktop
-                                        ? selectedColorTableIds.length > 0 &&
-                                          !readonly
-                                            ? '130px'
-                                            : '70px'
-                                        : '70px',
-                                }}
                             >
-                                <ShowAllButton />
+                                <Toolbar readonly={readonly} />
                             </ViewportCenteredControls>
-                        ) : null}
-                        <ViewportCenteredControls
-                            desktop={isDesktop}
-                            position={
-                                isDesktop ? 'bottom-center' : 'top-center'
-                            }
-                            orientation="horizontal"
-                            showZoom={false}
-                            showFitView={false}
-                            showInteractive={false}
-                            className="!shadow-none"
-                        >
-                            <Toolbar readonly={readonly} />
-                        </ViewportCenteredControls>
-                        {showMiniMapOnCanvas && (
-                            <MiniMap
-                                style={{
-                                    width: isDesktop ? 100 : 60,
-                                    height: isDesktop ? 100 : 60,
-                                }}
+                            {showMiniMapOnCanvas && (
+                                <MiniMap
+                                    style={{
+                                        width: isDesktop ? 100 : 60,
+                                        height: isDesktop ? 100 : 60,
+                                    }}
+                                />
+                            )}
+                            <Background
+                                variant={BackgroundVariant.Dots}
+                                gap={16}
+                                size={1}
                             />
-                        )}
-                        <Background
-                            variant={BackgroundVariant.Dots}
-                            gap={16}
-                            size={1}
-                        />
-                        {/* Empty state when all tables are hidden by filter */}
-                        {allTablesHiddenByFilter && (
-                            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-                                <div className="pointer-events-auto flex items-center gap-3 rounded-lg border bg-background/90 px-4 py-3 shadow-sm backdrop-blur-sm">
-                                    <EyeOff className="size-5 text-muted-foreground" />
-                                    <span className="text-sm text-muted-foreground">
-                                        {t('canvas.all_tables_hidden')}
-                                    </span>
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={() => resetFilter()}
-                                    >
-                                        {t('canvas.show_all_tables')}
-                                    </Button>
+                            {/* Empty state when all tables are hidden by filter */}
+                            {allTablesHiddenByFilter && (
+                                <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+                                    <div className="pointer-events-auto flex items-center gap-3 rounded-lg border bg-background/90 px-4 py-3 shadow-sm backdrop-blur-sm">
+                                        <EyeOff className="size-5 text-muted-foreground" />
+                                        <span className="text-sm text-muted-foreground">
+                                            {t('canvas.all_tables_hidden')}
+                                        </span>
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => resetFilter()}
+                                        >
+                                            {t('canvas.show_all_tables')}
+                                        </Button>
+                                    </div>
                                 </div>
-                            </div>
-                        )}
-                        {showFilter ? (
-                            <CanvasFilter
-                                onClose={() => setShowFilter(false)}
-                            />
-                        ) : null}
-                    </ReactFlow>
-                </TableLODContext.Provider>
-                <MarkerDefinitions />
-            </div>
-        </CanvasContextMenu>
+                            )}
+                            {showFilter ? (
+                                <CanvasFilter
+                                    onClose={() => setShowFilter(false)}
+                                />
+                            ) : null}
+                        </ReactFlow>
+                    </TableLODContext.Provider>
+                    <MarkerDefinitions />
+                </div>
+            </CanvasContextMenu>
+        </BusinessRoutingProvider>
     );
 };

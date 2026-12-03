@@ -29,6 +29,16 @@ test(
             const state = path.join(root, 'state');
             mkdirSync(repo);
             mkdirSync(tools, { recursive: true });
+            mkdirSync(path.join(app, 'src/lib/data/sql-import'), {
+                recursive: true,
+            });
+            copyFileSync(
+                new URL(
+                    '../../src/lib/data/sql-import/sql-dialect.js',
+                    import.meta.url
+                ),
+                path.join(app, 'src/lib/data/sql-import/sql-dialect.js')
+            );
             mkdirSync(path.join(app, 'dist'));
             writeFileSync(
                 path.join(app, 'package.json'),

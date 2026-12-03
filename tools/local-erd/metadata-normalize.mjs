@@ -45,6 +45,7 @@ export function normalizeMetadata(metadata, { databaseType, database } = {}) {
                 ![
                     'flyway_schema_history',
                     'alembic_version',
+                    'atlas_schema_revisions',
                     'sqlite_sequence',
                 ].includes(t.table)
         )

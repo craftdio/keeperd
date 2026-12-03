@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    alembicUpgradeCommand,
+    alembicReplayError,
     alembicConfiguration,
     alembicDockerArguments,
     alembicEnvironment,
@@ -21,7 +23,7 @@ test('pins the minimal Alembic runner without application startup or Docker sock
     assert.doesNotMatch(dockerfile, /gunicorn|uvicorn|app\.main|docker\.sock/);
 });
 
-test('preserves every Alembic head so callers can reject ambiguous graphs', () => {
+test('preserves every Alembic head and upgrades valid branch graphs', () => {
     assert.deepEqual(alembicHeadRevisions('abc123 (head)\ndef456 (head)\n'), [
         'abc123 (head)',
         'def456 (head)',
@@ -56,4 +58,22 @@ test('uses a controlled online env and a read-only isolated runner', () => {
         )
     );
     assert.doesNotMatch(args.join(' '), /docker\.sock|myhouse-backend|\.env/);
+});
+
+test('selects single or multiple heads and distinguishes missing runtime dependencies', () => {
+    assert.deepEqual(alembicUpgradeCommand(['a']), ['upgrade', 'head']);
+    assert.deepEqual(alembicUpgradeCommand(['a', 'b']), ['upgrade', 'heads']);
+    assert.throws(() => alembicUpgradeCommand([]), {
+        code: 'SCHEMA_CONFIGURATION_MISSING',
+    });
+    assert.equal(
+        alembicReplayError({
+            stderr: "ModuleNotFoundError: No module named 'app'",
+        }).code,
+        'SCHEMA_DEPENDENCY_MISSING'
+    );
+    assert.equal(
+        alembicReplayError({ stderr: 'invalid SQL' }).code,
+        'SCHEMA_REPLAY_FAILED'
+    );
 });

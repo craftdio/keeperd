@@ -53,6 +53,7 @@ export function mergeBranchDiagram(
                   expanded: old.expanded,
                   order: old.order,
                   createdAt: old.createdAt,
+                  businessDomain: old.businessDomain,
               }
             : { x: 100, y: nextY };
         if (!old) nextY += 160 + fields.length * 40;

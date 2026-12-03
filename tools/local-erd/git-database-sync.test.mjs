@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { registerLocalRepository } from './local-source.mjs';
 
 test(
-    'SQLite Git Sync captures branches and dirty SQL, compares the common base and preserves snapshots on failure',
+    'SQLite Git Sync detects SQL through the shared ChartDB detector, captures dirty SQL, compares the common base and preserves snapshots on failure',
     {
         skip: process.env.KEEPERD_GIT_DATABASE_TEST !== '1',
         timeout: 180000,
@@ -50,7 +50,7 @@ test(
             git('checkout', '-b', 'feat/fields');
             writeFileSync(
                 schema,
-                `CREATE TABLE users(id INTEGER PRIMARY KEY, name varchar(80) DEFAULT 'hello "world"');`
+                `PRAGMA foreign_keys=ON; CREATE TABLE users(id INTEGER PRIMARY KEY, name varchar(80) DEFAULT 'hello "world"');`
             );
             git('add', '.');
             git('commit', '-m', 'field');
@@ -66,7 +66,6 @@ test(
                         fileURLToPath(new URL('sync.mjs', import.meta.url)),
                         `--local=${local.id}`,
                         '--branch=feat/fields',
-                        '--database=sqlite',
                         ...args,
                     ],
                     {
@@ -85,7 +84,11 @@ test(
             ).snapshots;
             const snapshot = snapshots[0];
             assert.equal(snapshot.diagram.databaseType, 'sqlite');
-            assert.equal(snapshot.databaseSelection, 'sqlite');
+            assert.equal(snapshot.databaseSelection, undefined);
+            assert.equal(
+                snapshot.schemaSource.databaseDetection.status,
+                'detected'
+            );
             assert.equal(
                 snapshot.schemaAdditions.comparison.kind,
                 'branch-base'
@@ -104,7 +107,7 @@ test(
             assert.equal(git('status', '--porcelain'), before);
             writeFileSync(
                 schema,
-                'CREATE TABLE users(id INTEGER PRIMARY KEY, dirty text);'
+                'PRAGMA foreign_keys=ON; CREATE TABLE users(id INTEGER PRIMARY KEY, dirty text);'
             );
             result = run('--worktree');
             assert.equal(result.status, 0, result.stderr);
@@ -118,7 +121,7 @@ test(
             const saved = readFileSync(manifest, 'utf8');
             writeFileSync(
                 schema,
-                'CREATE TABLE users(id INTEGER PRIMARY KEY); INVALID SQL;'
+                'PRAGMA foreign_keys=ON; CREATE TABLE users(id INTEGER PRIMARY KEY); INVALID SQL;'
             );
             result = run('--worktree');
             assert.equal(result.status, 1);

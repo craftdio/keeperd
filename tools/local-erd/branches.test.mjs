@@ -141,3 +141,25 @@ test('updating a branch preserves all other snapshots without duplicates', () =>
     assert.equal(previous[1].revision, 'b');
     assert.deepEqual(mergeSnapshots(next, next), next);
 });
+
+test('diagnostics distinguish missing login from a rejected credential without guessing password errors', () => {
+    assert.equal(
+        githubFailure({ stderr: 'To get started, run gh auth login' })
+            .diagnosticCode,
+        'GITHUB_AUTH_REQUIRED'
+    );
+    assert.equal(
+        githubFailure({
+            stderr: 'Bad credentials (HTTP 401) https://PRIVATE_TOKEN@github.com/company/repo',
+        }).diagnosticCode,
+        'GITHUB_AUTH_REJECTED'
+    );
+    assert.equal(
+        githubFailure({ stderr: 'Forbidden (HTTP 403)' }).diagnosticCode,
+        'GITHUB_PERMISSION_DENIED'
+    );
+    assert.equal(
+        githubFailure({ stderr: 'Not Found (HTTP 404)' }).diagnosticCode,
+        'GITHUB_RESOURCE_NOT_FOUND'
+    );
+});

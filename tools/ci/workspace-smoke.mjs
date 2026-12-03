@@ -113,6 +113,8 @@ try {
         env: {
             ...process.env,
             CI: 'true',
+            KEEPERD_SENTRY_DSN: '',
+            KEEPERD_AI_CLI: '0',
             KEEPERD_STATE_DIR: directory,
             LOCAL_ERD_PORT: '0',
         },

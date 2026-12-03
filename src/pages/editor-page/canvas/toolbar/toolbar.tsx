@@ -26,6 +26,7 @@ import { useCanvas } from '@/hooks/use-canvas';
 import { cn } from '@/lib/utils';
 import { useDiagramFilter } from '@/context/diagram-filter-context/use-diagram-filter';
 import { useAlert } from '@/context/alert-context/alert-context';
+import { DomainLayoutButton } from './domain-layout-button';
 
 const convertToPercentage = (value: number) => `${Math.round(value * 100)}%`;
 
@@ -185,6 +186,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({ readonly }) => {
                                 </TooltipContent>
                             </Tooltip>
                             <Separator orientation="vertical" />
+                            {import.meta.env.VITE_LOCAL_ERD === 'true' && (
+                                <DomainLayoutButton />
+                            )}
                         </>
                     ) : null}
                     <Tooltip>

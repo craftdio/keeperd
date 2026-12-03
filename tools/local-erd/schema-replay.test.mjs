@@ -176,3 +176,35 @@ test('selects configured Alembic revisions and requires config and env files', (
         { code: 'SCHEMA_METHOD_UNSUPPORTED' }
     );
 });
+
+test('compatibility profiles honor explicit input choices and do not replace a missing generic Flyway selection', () => {
+    const input = new Map([
+        [
+            'src/main/resources/db/migration/V1__base.sql',
+            'CREATE TABLE users(id int);',
+        ],
+    ]);
+    const selected = selectSchemaSource(input, backend);
+    assert.ok(selected.id.startsWith('profile:flyway:'));
+    assert.throws(
+        () => selectSchemaSource(input, backend, 'flyway:missing.conf'),
+        { code: 'SCHEMA_SELECTION_STALE' }
+    );
+    assert.throws(
+        () => selectSchemaSource(input, backend, 'choose'),
+        (error) => {
+            assert.equal(error.code, 'SCHEMA_SELECTION_REQUIRED');
+            assert.equal(error.candidates[0].id, selected.id);
+            assert.equal(error.candidates[0].evidence, 'KeepERD 호환 프로필');
+            return true;
+        }
+    );
+    assert.equal(
+        selectSchemaSource(input, backend, selected.id).id,
+        selected.id
+    );
+    assert.throws(
+        () => selectSchemaSource(airflowInput(), airflowRepository, 'choose'),
+        { code: 'SCHEMA_SELECTION_REQUIRED' }
+    );
+});
