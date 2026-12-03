@@ -41,6 +41,19 @@ for (const name of [
     });
 }
 
+test('rejects a release missing the AI input-budget helper', () => {
+    const root = fixture();
+    try {
+        rmSync(path.join(root, 'tools/local-erd/domain-layout-budget.mjs'));
+        assert.throws(
+            () => createReleaseBundle({ root }),
+            /domain-layout-budget\.mjs/
+        );
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 const sourceRoot = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     '../..'
@@ -110,6 +123,7 @@ function fixture(version = '0.1.0') {
     );
     for (const name of [
         'domain-layout.mjs',
+        'domain-layout-budget.mjs',
         'domain-layout-prompt.mjs',
         'ai-api.mjs',
         'ai-execution.mjs',

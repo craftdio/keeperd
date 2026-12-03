@@ -43,6 +43,7 @@ const requiredRuntimeTools = [
     'introspect.sql',
     'local-branches-worker.mjs',
     'domain-layout.mjs',
+    'domain-layout-budget.mjs',
     'domain-layout-prompt.mjs',
     'domain-layout-semantics.js',
     'ai-api.mjs',
